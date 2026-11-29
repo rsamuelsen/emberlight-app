@@ -180,6 +180,21 @@ function N.ImportReply(scope, id, who, r, now)
     end
     return changed
 end
+-- The host's suggested group size and "What to expect" line (1.0.5), set on the website and
+-- carried beside the notice: in the Companion's download, and in game from the host's own addon
+-- (an "X" message). A guide only: nobody is ever stopped from joining. The newest revision wins;
+-- a size of 0 and an empty line clear them. The same limits as server/src/eventDetails.ts.
+local MAX_GROUP, MAX_EXPECT = 40, 150
+local function setDetails(entry, rev, size, expect)
+    if not rev or rev <= (entry.detailsRevision or 0) then return false end
+    if not size or (size ~= 0 and size < 2) or size > MAX_GROUP then return false end
+    if not safe(expect, MAX_EXPECT) or expect:find("[\r\n\t]") then return false end
+    entry.groupSize = size > 0 and size or nil
+    entry.expect = expect ~= "" and expect or nil
+    entry.detailsRevision = rev
+    return true
+end
+N.SetDetails = setDetails
 function N.ImportNotice(scope, id, n, me, now)
     local owner = n.owner
     if type(owner) ~= "string" or #owner > 120 or #id > 150 or id:sub(1, #owner + 1) ~= owner .. ":" or not id:sub(#owner + 2):match("^%d+$") then return false end
@@ -197,9 +212,13 @@ function N.ImportNotice(scope, id, n, me, now)
     if old and (old.owner ~= owner or old.created ~= created or old.expires ~= expires or old.categoryIndex ~= category or old.start ~= start) then return false end
     -- A Story Event (0.9.3): the server's mark on an official event. It is never taken away.
     local story = category == 4 and n.story == true
+    local detailsRev = whole(n.detailsRevision, 1, 999999999999999)
+    local size = whole(n.groupSize, 0, MAX_GROUP)
     if old and (old.revision >= rev or old.cancelled) then
-        if story and not old.story then old.story = true; return true end
-        return false
+        local changed = false
+        if story and not old.story then old.story = true; changed = true end
+        if detailsRev and setDetails(old, detailsRev, size, n.expect) then changed = true end
+        return changed
     end
     if not old then
         local own = 0
@@ -211,6 +230,7 @@ function N.ImportNotice(scope, id, n, me, now)
     entry.start = start; entry.categoryIndex = category; entry.category = E.categories[category]; entry.cancelled = n.cancelled
     entry.title = n.title; entry.location = n.location; entry.body = n.body; entry.own = owner == me; entry.live = true
     if story then entry.story = true end
+    if detailsRev then setDetails(entry, detailsRev, size, n.expect) end
     scope.entries[id] = entry
     return true
 end
@@ -525,6 +545,10 @@ function N.Snapshot()
         if entry.owner == me then N.Queue(N.Fields(entry), "N:" .. entry.id .. ":" .. entry.revision) end
         -- A Story Event's mark, after the notice itself: an addon before 0.9.3 ignores it.
         if entry.owner == me and entry.story and entry.categoryIndex == 4 and not entry.cancelled then N.Queue({ "T", N.guild, entry.id }, "T:" .. entry.id) end
+        -- The host's group size and "What to expect" (1.0.5), after the notice: older addons ignore it.
+        if entry.owner == me and entry.detailsRevision and not entry.cancelled then
+            N.Queue({ "X", N.guild, entry.id, entry.detailsRevision, entry.groupSize or 0, entry.expect or "" }, "X:" .. entry.id .. ":" .. entry.detailsRevision)
+        end
         local reply = (data.replies[entry.id] or {})[me]
         if reply and not entry.cancelled then N.Queue({"R",N.guild,entry.id,reply.revision,reply.response}, "R:" .. entry.id .. ":" .. reply.revision) end
         local line = (data.lines[entry.id] or {})[me]
@@ -602,6 +626,12 @@ function N.Apply(fields, sender)
         if not entry or entry.owner ~= sender or not N.Owns(sender, entry.id) or entry.categoryIndex ~= 4 or entry.cancelled or entry.expires <= C.Now() then return false end
         if not roster[sender].officer or entry.story then return false end
         entry.story = true; return true
+    elseif kind == "X" and #fields == 6 then
+        -- The group size and "What to expect" (1.0.5), from the host of the event only.
+        local entry = data.entries[fields[3]]
+        if not entry or entry.owner ~= sender or not N.Owns(sender, entry.id) or entry.cancelled or entry.expires <= C.Now() then return false end
+        if entry.categoryIndex == 4 and not roster[sender].officer then return false end
+        return setDetails(entry, integer(fields[4], 1, 999999999999999), integer(fields[5], 0, MAX_GROUP), fields[6])
     elseif kind == "R" and #fields == 5 then
         local entry=data.entries[fields[3]]; local rev=integer(fields[4],1,999999999999999)
         if not entry or not rev or entry.owner == sender or entry.cancelled or entry.expires <= C.Now() then return false end

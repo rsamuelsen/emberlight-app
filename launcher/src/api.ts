@@ -22,6 +22,12 @@ export interface Notice {
   canReply?: boolean;
   /** A Story Event: an official event (category 4) the server marks as one (19 November 2026). */
   story?: boolean;
+  /** The host's suggested group size (29 November 2026): a guide, never a limit. Server events only. */
+  groupSize?: number | null;
+  /** The host's "What to expect" line, "" when none. Server events only. */
+  expect?: string;
+  /** How many said "I will join". Server events only. */
+  joining?: number;
 }
 
 /** One answer of the member's own: which character gave it, and "I will join" or "Unable to attend". */
@@ -145,6 +151,10 @@ export interface GuildEvent {
   canReply?: boolean;
   /** A Story Event (false or missing on older servers). */
   story?: boolean;
+  /** Missing on older servers. */
+  answers?: { joining: number } | null;
+  groupSize?: number | null;
+  expect?: string;
 }
 
 const KIND_CATEGORY: Record<GuildEvent["kind"], number> = { expedition: 1, help: 2, rp: 3, official: 4 };
@@ -169,6 +179,9 @@ export const eventAsNotice = (e: GuildEvent): Notice => ({
   canReply: e.canReply,
   authorName: e.authorName,
   story: e.kind === "official" && e.story === true,
+  groupSize: e.groupSize ?? null,
+  expect: e.expect ?? "",
+  joining: e.answers?.joining,
 });
 
 export interface CharactersView {
@@ -207,6 +220,8 @@ export const api = {
   refreshAccount: () => call<Overview>("refresh_account"),
   characters: () => call<CharactersView>("characters"),
   announcements: () => call<Announcement[]>("announcements"),
+  /** Marks announcements as read in the settings file; returns every mark saved for the account. */
+  rememberReadMarks: (account: string, marks: Record<string, number>) => call<Record<string, number>>("remember_read_marks", { account, marks }),
   guildEvents: (kind: "official" | "member") => call<GuildEvent[]>("guild_events", { kind }),
   answerEvent: (scope: string, id: string, characterId: number, response: string) => call<OwnReply>("answer_event", { scope, id, characterId, response }),
   openLink: (url: string) => call<void>("open_link", { url }),

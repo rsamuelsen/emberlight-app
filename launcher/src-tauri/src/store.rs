@@ -1,6 +1,7 @@
 //! Launcher settings (a JSON file in the app's config folder) and the session token (OS keychain).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -104,6 +105,45 @@ pub struct Saved {
     pub settings: Settings,
     pub last_sync: Option<SyncReport>,
     pub last_addon_check: Option<AddonCheck>,
+    /// Announcements the member marked as read, per Discord account (Companion 0.4.16). Kept in
+    /// this file, not only in the web page's storage, so a restart or update cannot lose them.
+    pub read_announcements: BTreeMap<String, ReadMarks>,
+}
+
+/// Post id -> the edit time that was read. A post edited later reads as new again.
+pub type ReadMarks = BTreeMap<String, i64>;
+const MAX_READ_MARKS: usize = 500;
+const MAX_READ_ACCOUNTS: usize = 8;
+
+/// Merge `incoming` into the marks saved for `account`, newest edit time wins, and keep the newest
+/// 500 posts (Discord ids grow with time). Returns what is saved for the account afterwards.
+pub fn remember_read_marks(saved: &mut Saved, account: &str, incoming: ReadMarks) -> ReadMarks {
+    let account = account.trim();
+    if account.is_empty() || account.len() > 64 {
+        return ReadMarks::new();
+    }
+    if !saved.read_announcements.contains_key(account) && saved.read_announcements.len() >= MAX_READ_ACCOUNTS {
+        // An old sign-in on this computer makes room.
+        if let Some(old) = saved.read_announcements.keys().next().cloned() {
+            saved.read_announcements.remove(&old);
+        }
+    }
+    let marks = saved.read_announcements.entry(account.to_owned()).or_default();
+    for (id, edited) in incoming {
+        if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let slot = marks.entry(id).or_insert(edited);
+        *slot = (*slot).max(edited);
+    }
+    if marks.len() > MAX_READ_MARKS {
+        let mut ids: Vec<String> = marks.keys().cloned().collect();
+        ids.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+        for id in &ids[..ids.len() - MAX_READ_MARKS] {
+            marks.remove(id);
+        }
+    }
+    marks.clone()
 }
 
 pub fn load(path: &Path) -> Saved {
@@ -145,5 +185,52 @@ pub fn clear_token() -> Result<(), String> {
     match entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("The keychain could not remove the saved sign-in ({e}).")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn marks(items: &[(&str, i64)]) -> ReadMarks {
+        items.iter().map(|(id, at)| ((*id).to_owned(), *at)).collect()
+    }
+
+    #[test]
+    fn read_marks_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("emberlight-read-marks-test-{}", std::process::id()));
+        let path = dir.join("state.json");
+        let mut saved = Saved::default();
+        remember_read_marks(&mut saved, "111", marks(&[("1001", 50)]));
+        save(&path, &saved).unwrap();
+        // A new launch reads the file again.
+        let mut again = load(&path);
+        assert_eq!(remember_read_marks(&mut again, "111", ReadMarks::new()), marks(&[("1001", 50)]));
+        assert!(remember_read_marks(&mut again, "222", ReadMarks::new()).is_empty(), "another account has its own marks");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newest_edit_time_wins_and_garbage_is_ignored() {
+        let mut saved = Saved::default();
+        remember_read_marks(&mut saved, "111", marks(&[("1001", 50)]));
+        let merged = remember_read_marks(&mut saved, "111", marks(&[("1001", 40), ("1002", 60), ("not-an-id", 1), ("", 1)]));
+        assert_eq!(merged, marks(&[("1001", 50), ("1002", 60)]));
+        assert!(remember_read_marks(&mut saved, " ", marks(&[("1003", 1)])).is_empty());
+    }
+
+    #[test]
+    fn only_the_newest_500_posts_are_kept() {
+        let mut saved = Saved::default();
+        let many: ReadMarks = (1..=520).map(|n| ((1_000_000 + n).to_string(), 1)).collect();
+        let kept = remember_read_marks(&mut saved, "111", many);
+        assert_eq!(kept.len(), 500);
+        assert!(kept.contains_key("1000520") && !kept.contains_key("1000020") && kept.contains_key("1000021"));
+    }
+
+    #[test]
+    fn old_files_without_marks_still_load() {
+        let saved: Saved = serde_json::from_str(r#"{"settings":{"flavor":"_forever_"}}"#).unwrap();
+        assert!(saved.read_announcements.is_empty());
     }
 }

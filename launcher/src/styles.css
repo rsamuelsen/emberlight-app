@@ -285,6 +285,7 @@ button:hover > .row-arrow { transform: translateX(2px); color: var(--gold-hi); }
 .featured-title { margin: 5px 30px 8px 0; font: 33px/1.12 var(--fell); color: #272017; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .featured-when { color: #3c3427; font-size: 13px; font-weight: 600; }
 .featured-location { font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
+.featured-group { display: block; font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
 .featured-body { margin-top: 10px; max-width: 75ch; font: 17px/1.45 var(--body); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .featured-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding-top: 12px; margin-top: 14px; border-top: 1px solid #62513b35; font-size: 13px; }
 .featured-count { color: #273b59; font-weight: 600; }
@@ -375,6 +376,7 @@ button:hover > .row-arrow { transform: translateX(2px); color: var(--gold-hi); }
 .agenda-kind { color: var(--gold); font-size: 13px; }
 .agenda-title { font-size: 15px; font-weight: 600; line-height: 1.4; }
 .agenda-where { color: var(--ivory-dim); font-size: 13px; }
+.agenda-group { color: var(--muted); font-size: 13px; }
 .agenda-body { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.6; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agenda-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }
 .agenda-count { font-size: 13px; color: var(--gold); }
@@ -565,6 +567,9 @@ select option { color: var(--ivory); background: var(--surface-2); }
 .event-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .event-dialog h2 { font: 32px/1.2 var(--fell); margin: 18px 0; }
 .event-details-time { color: var(--gold-hi); font-size: 14px; }
+.event-expect { border-left: 2px solid var(--gold-hi); padding-left: 10px; margin: 8px 0; }
+.event-expect p { margin: 2px 0; }
+.event-group { color: var(--ivory-dim); }
 .event-full-text { white-space: pre-wrap; overflow-wrap: anywhere; font: 16px/1.7 var(--ui); margin: 24px 0; user-select: text; }
 .event-dialog > p { font-size: 14px; }
 .answer-box { display: grid; gap: 12px; margin: 22px 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #0c172766; }

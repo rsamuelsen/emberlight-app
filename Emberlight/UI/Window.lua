@@ -122,9 +122,10 @@ local function ledgerRow(parent, width, click)
     row.day = at(U.FitText(U.Text(row, "", 14, C.brown, nil, "caps"), 62, 16, false), 11, -8)
     row.clock = at(U.FitText(U.Text(row, "", 14, C.brown, nil, "caps"), 62, 16, false), 11, -26)
     row.title = at(U.FitText(U.Text(row, "", 14, C.ink, nil, "game"), width - 96, 18, false), 70, -8)
-    row.meta = at(U.FitText(U.Text(row, "", 13, C.paperMuted, nil, "game"), width - 156, 16, false), 70, -28)
-    -- How many are joining, at the foot of the row, so a busy one stands out.
-    row.count = U.FitText(U.Text(row, "", 13, C.brown), 76, 16, false)
+    row.meta = at(U.FitText(U.Text(row, "", 13, C.paperMuted, nil, "game"), width - 176, 16, false), 70, -28)
+    -- How many are joining, at the foot of the row, so a busy one stands out: "4 of about 6" when
+    -- the host suggested a group size (1.0.5).
+    row.count = U.FitText(U.Text(row, "", 13, C.brown), 96, 16, false)
     row.count:SetPoint("TOPRIGHT", -8, -28); row.count:SetJustifyH("RIGHT")
     row.dot = unreadMark(row)
     return row
@@ -140,7 +141,7 @@ local function fillRow(row, entry, note)
     row.title:SetText(clean(entry.title, 100))
     row.meta:SetText(note)
     local joining = answers(entry)
-    row.count:SetText(#joining > 0 and (#joining .. " joining") or "")
+    row.count:SetText(entry.groupSize and not entry.cancelled and E.GroupLine(entry.groupSize, #joining, true) or #joining > 0 and (#joining .. " joining") or "")
     row.dot:SetShown(not entry.read and not entry.own and not entry.cancelled)
 end
 
@@ -641,7 +642,9 @@ function U.RefreshHome()
         U.homeWhen:SetText((happening(featured) and "Started " or "") .. when(featured.start))
         local place = clean(featured.location, 100)
         local response = featured.own and "You're hosting" or featured.reply == "I will join" and "You're going" or featured.reply == "Unable to attend" and "You can't attend" or featured.reply
-        U.homeWhere:SetText((place ~= "" and place or "Place not told") .. (response and ("   /   " .. response) or ""))
+        -- The host's suggested group size (1.0.5): "4 of about 6 joining".
+        local group = featured.groupSize and E.GroupLine(featured.groupSize, #answers(featured))
+        U.homeWhere:SetText((place ~= "" and place or "Place not told") .. (group and ("   /   " .. group) or "") .. (response and ("   /   " .. response) or ""))
     else
         U.homeHead:SetText("Guild activity")
         U.homeTitle:SetText(context() and "Nothing on the board yet." or "Sharing is not connected")
@@ -990,10 +993,14 @@ function U.ShowEntry(entry)
     if place == "" and entry.categoryIndex ~= 4 then place = "Place not told" end
     if place ~= "" then details[#details + 1] = place end
     U.readerMeta:SetText(table.concat(details, "\n"))
-    U.readerBody:SetContent((changes and (changes .. "\n\n") or "") .. clean(entry.body, 1600))
     local joining, unable = answers(entry)
+    -- The host's suggested group size and "What to expect" (1.0.5), above the details.
+    local expect = entry.expect and clean(entry.expect, 150) or ""
+    local guide = (entry.groupSize and (E.GroupLine(entry.groupSize, #joining) .. ".\n") or "") .. (expect ~= "" and ("What to expect: " .. expect .. "\n") or "")
+    U.readerBody:SetContent((changes and (changes .. "\n\n") or "") .. (guide ~= "" and (guide .. "\n") or "") .. clean(entry.body, 1600))
     U.answersButton.label:SetText("Who's coming? (" .. #joining .. ")")
-    U.whoHead:SetText(#joining == 0 and #unable == 0 and "No answers yet"
+    U.whoHead:SetText(entry.groupSize and ("Joining " .. E.GroupLine(entry.groupSize, #joining, true) .. (#unable > 0 and (" / " .. #unable .. " unable") or ""))
+        or #joining == 0 and #unable == 0 and "No answers yet"
         or "Joining " .. #joining .. (#unable > 0 and (" / " .. #unable .. " unable") or ""))
     U.readerState:SetText(state(entry))
     local open = not entry.cancelled and entry.expires > E.Client.Now()

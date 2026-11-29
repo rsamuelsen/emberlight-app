@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { type Announcement, type Notice } from "./api";
 import type { EventsView } from "./Agenda";
 import { NewsList } from "./Announcements";
-import { fmtDateNumber, serverWhen, isGoing, adventureWhen, countdown, displayName, fmtMonth, fmtWeekday, Seal } from "./events";
+import { groupLine, fmtDateNumber, serverWhen, isGoing, adventureWhen, countdown, displayName, fmtMonth, fmtWeekday, Seal } from "./events";
 import { Arrow, EmptyState } from "./UI";
 
 interface Props {
@@ -49,6 +49,7 @@ function Featured({ n, now, onRead }: { n: Notice; now: number; onRead: () => vo
         <span className={`featured-label${n.story ? " story-ribbon" : ""}`}>{n.story ? "Next guild event: Story Event" : "Next guild event"}</span>
         <span className="featured-title">{n.title}</span>{isGoing(n) && <span className="going-mark">You’re going</span>}
         <span className="featured-when">{serverWhen(n.start, true)}</span>
+        {groupLine(n) && <span className="featured-group">{groupLine(n)}</span>}
         {n.location && <span className="featured-location">{n.location}</span>}
         <span className="featured-body">{n.body}</span>
         <span className="featured-foot">
@@ -93,7 +94,7 @@ export function Home({ events, adventures, now, signedIn, announcements, newsPro
           <section className="home-col" aria-label="Adventures">
             <header className="section-head"><h2>Adventures</h2>{adventures.length > 0 && <button className="link" onClick={() => onEvents("adventures")}>View all <Arrow /></button>}</header>
             {adventures.length === 0 ? <EmptyState title={signedIn ? "No adventures posted here yet." : "Sign in to see members’ adventures."} /> : (
-              <ol className="upcoming">{adventures.slice(0, 3).map((n) => <ListRow key={`${n.scope}/${n.id}`} n={n} onRead={() => onRead(n)} meta={<>{n.start <= now ? <em className="is-now">{adventureWhen(n, now)}</em> : serverWhen(n.start)} · {displayName(n.author)}</>} />)}</ol>
+              <ol className="upcoming">{adventures.slice(0, 3).map((n) => <ListRow key={`${n.scope}/${n.id}`} n={n} onRead={() => onRead(n)} meta={<>{n.start <= now ? <em className="is-now">{adventureWhen(n, now)}</em> : serverWhen(n.start)} · {displayName(n.author)}{groupLine(n) ? <> · {groupLine(n)}</> : null}</>} />)}</ol>
             )}
           </section>
         </div>

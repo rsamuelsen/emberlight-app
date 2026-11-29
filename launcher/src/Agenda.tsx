@@ -1,5 +1,5 @@
 import { kindName, type Notice } from "./api";
-import { fmtDateNumber, serverDayKey, serverWhen, isGoing, adventureWhen, countdown, daysUntil, displayName, fmtDayMonth, fmtMonth, fmtWeekdayLong } from "./events";
+import { groupLine, fmtDateNumber, serverDayKey, serverWhen, isGoing, adventureWhen, countdown, daysUntil, displayName, fmtDayMonth, fmtMonth, fmtWeekdayLong } from "./events";
 
 import { Arrow, EmptyState } from "./UI";
 
@@ -32,6 +32,7 @@ function Row({ n, now, onRead }: { n: Notice; now: number; onRead: () => void })
         {!adventure && <span className={`agenda-kind${n.story ? " story-ribbon" : ""}`}>{kindName(n)}</span>}
         <span className="agenda-title">{n.title}</span>{isGoing(n) && <span className="going-mark">You’re going</span>}
         {n.location && <span className="agenda-where">{n.location}</span>}
+        {!n.cancelled && groupLine(n) && <span className="agenda-group">{groupLine(n)}</span>}
         <span className="agenda-body">{n.body}</span>
       </span>
       <span className="agenda-side">

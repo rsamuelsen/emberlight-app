@@ -13,7 +13,7 @@ import { StatusCard } from "./StatusCard";
 import { setupDone, setupState, Welcome } from "./Welcome";
 import { useGuildData } from "./useGuildData";
 import { EventDetails } from "./EventDetails";
-import { announcementUnread, markAnnouncementRead } from "./readMarks";
+import { announcementUnread, markAnnouncementRead, restoreReadMarks } from "./readMarks";
 import { syncSummary, syncRecovery } from "./syncStatus";
 import crest from "./assets/crest.png";
 
@@ -102,6 +102,7 @@ export function App() {
   const [selectedEvent, setSelectedEvent] = useState<Notice | null>(null);
   const [foreground, setForeground] = useState(() => !document.hidden && document.hasFocus());
   const [, setReadRevision] = useState(0);
+  const [marksFor, setMarksFor] = useState<string | null>(null);
   const [notificationRevision, setNotificationRevision] = useState(0);
   const [launchProgress, setLaunchProgress] = useState<UpdateProgress | null>(null);
   useEffect(() => {
@@ -179,8 +180,15 @@ export function App() {
     catch (e) { refresh(); throw e; }
     finally { signingOut.current = false; }
   };
+  useEffect(() => {
+    if (!notificationAccount) { setMarksFor(null); return; }
+    let stale = false;
+    void restoreReadMarks(notificationAccount).then(() => { if (!stale) setMarksFor(notificationAccount); });
+    return () => { stale = true; };
+  }, [notificationAccount]);
   const markRead = useCallback((item: Announcement) => { if (markAnnouncementRead(notificationAccount, item)) setReadRevision(n => n + 1); }, [notificationAccount]);
-  const isUnread = (item: Announcement) => announcementUnread(notificationAccount, item);
+  // Until the saved marks are read in, nothing counts as unread (no flash of "Mark as read" buttons).
+  const isUnread = (item: Announcement) => marksFor === notificationAccount && announcementUnread(notificationAccount, item);
 
   // When the launcher opens: update the addon if the guild published a newer version (at most
   // hourly), then sync, unless the game is running or it synced a moment ago.

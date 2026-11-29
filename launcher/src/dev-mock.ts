@@ -6,6 +6,8 @@ import fixture from "../../shared/fixtures/expected/alice-guild.notices.json";
 import type { Announcement, CharactersView, Notice, Overview } from "./api";
 
 const now = () => Math.floor(Date.now() / 1000);
+// The announcements keep one clock for the whole browser tab, so a reload (a "restart") does not look like an edit.
+const announcedAt = (() => { try { const v = Number(sessionStorage.getItem("preview-announced-at")); if (v) return v; sessionStorage.setItem("preview-announced-at", String(now())); } catch { /* use the clock */ } return now(); })();
 const shift = now() - 1800000000;
 const fixtureNotices: Notice[] = fixture.notices.map((n) => ({ ...n, created: n.created + shift, expires: n.expires + shift, start: n.start + shift }));
 // Two extra official events so the agenda layout can be checked in the preview.
@@ -73,16 +75,16 @@ let announcements: Announcement[] = [
     id: "1",
     author: "Wayfarer",
     content: `@everyone \n# Autumn muster at Goldshire\nAll members are called to the **Lion's Pride Inn** on <t:${now() + 3 * 86400}:F>.\n- Bring your tabard\n- New members welcome\n> Light the lanterns early.\nDetails on the [guild forum](https://example.com/forum).`,
-    createdAt: now() - 7200,
-    editedAt: now() - 7200,
+    createdAt: announcedAt - 7200,
+    editedAt: announcedAt - 7200,
     url: "https://discord.com/channels/1/2/1",
   },
   {
     id: "2",
     author: "Keeper",
     content: "## Launcher testing\nThe sync launcher is being tried by officers this week. Report anything odd in *#bugs*.",
-    createdAt: now() - 3 * 86400,
-    editedAt: now() - 3 * 86400,
+    createdAt: announcedAt - 3 * 86400,
+    editedAt: announcedAt - 3 * 86400,
     url: "https://discord.com/channels/1/2/2",
   },
 ];
@@ -119,13 +121,13 @@ if (view === "showcase") {
     ...state,
     notices: [
       event("1", "Autumn muster", "Lion's Pride Inn, Goldshire", "The first gathering of the season. Bring your tabard and a story from your travels.\nNew faces are very welcome.", at(3, 20), "Alice"),
-      event("2", "Road to Darkshire", "Duskwood", "An escort for the caravan through the woods. Torches and steady nerves required.", at(5, 19, 30), "Bob"),
+      { ...event("2", "Road to Darkshire", "Duskwood", "An escort for the caravan through the woods. Torches and steady nerves required.", at(5, 19, 30), "Bob"), groupSize: 6, expect: "A small escort story, lots of talking on the road.", joining: 4 },
       event("3", "Lanterns on the lake", "Stormwind Harbour", "A quiet evening by the water to remember absent friends.", at(8, 21), "Alice"),
     ],
   };
   announcements = [
-    { id: "s1", author: "Officers", content: "# Welcome, new adventurers\nThis week we welcome five new members. Say hello around the campfire and join the muster on Saturday.", createdAt: now() - 7200, editedAt: now() - 7200, url: "https://discord.com/channels/1/2/1" },
-    { id: "s2", author: "Officers", content: "## The Chronicle is open\nOur first pages are written. Read about the founding night in the member portal.", createdAt: now() - 3 * 86400, editedAt: now() - 3 * 86400, url: "https://discord.com/channels/1/2/2" },
+    { id: "s1", author: "Officers", content: "# Welcome, new adventurers\nThis week we welcome five new members. Say hello around the campfire and join the muster on Saturday.", createdAt: announcedAt - 7200, editedAt: announcedAt - 7200, url: "https://discord.com/channels/1/2/1" },
+    { id: "s2", author: "Officers", content: "## The Chronicle is open\nOur first pages are written. Read about the founding night in the member portal.", createdAt: announcedAt - 3 * 86400, editedAt: announcedAt - 3 * 86400, url: "https://discord.com/channels/1/2/2" },
   ];
   characters = {
     ...characters,
@@ -234,6 +236,16 @@ export async function handle(cmd: string, args?: Record<string, unknown>): Promi
     case "cancel_sign_in":
       cancelled = true;
       return;
+    case "remember_read_marks": {
+      // Stands in for the settings file; sessionStorage survives a page reload like a file survives a restart,
+      // and (unlike localStorage) is not what the app's own page copy uses.
+      const k = `preview-read-marks.${args?.account}`;
+      let saved: Record<string, number> = {};
+      try { saved = JSON.parse(sessionStorage.getItem(k) ?? "{}"); } catch { /* start empty */ }
+      for (const [id, at] of Object.entries((args?.marks ?? {}) as Record<string, number>)) saved[id] = Math.max(saved[id] ?? at, at);
+      try { sessionStorage.setItem(k, JSON.stringify(saved)); } catch { /* the preview has no file either */ }
+      return saved;
+    }
     case "announcements":
       if (view === "offline") throw "Could not reach the Emberlight server.";
       if (view === "loading") return new Promise(() => {});
@@ -245,7 +257,7 @@ export async function handle(cmd: string, args?: Record<string, unknown>): Promi
       return state.notices
         .filter((n) => (args?.kind === "official" ? n.category === 4 : n.category !== 4) && !n.cancelled)
         .sort((a, b) => a.start - b.start)
-        .map((n) => ({ scope: n.scope, id: n.id, kind: (["", "expedition", "help", "rp", "official"] as const)[n.category], title: n.title, location: n.location || null, body: n.body, start: n.start, expires: n.expires, author: n.author, authorName: n.author.split("-")[0], story: n.story === true, canReply: n.expires > now(), authorCharacterId: null, ownReplies: [...(mockAnswers[`${n.scope}/${n.id}`] ?? new Map()).entries()].map(([characterId, response]) => ({ characterId, response })) }));
+        .map((n) => ({ scope: n.scope, id: n.id, kind: (["", "expedition", "help", "rp", "official"] as const)[n.category], title: n.title, location: n.location || null, body: n.body, start: n.start, expires: n.expires, author: n.author, authorName: n.author.split("-")[0], story: n.story === true, canReply: n.expires > now(), authorCharacterId: null, groupSize: n.groupSize ?? null, expect: n.expect ?? "", answers: n.joining === undefined ? undefined : { joining: n.joining }, ownReplies: [...(mockAnswers[`${n.scope}/${n.id}`] ?? new Map()).entries()].map(([characterId, response]) => ({ characterId, response })) }));
     case "answer_event": {
       // The server keeps one answer per character and event; the newest wins.
       if (view === "offline") throw "Could not reach the Emberlight server.";

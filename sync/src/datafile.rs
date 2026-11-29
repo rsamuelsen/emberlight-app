@@ -80,6 +80,12 @@ pub struct Archive {
 /// One board's records in the data file: notices, replies and removals.
 type Board<'a> = (Vec<&'a Notice>, Vec<&'a Reply>, Vec<&'a Removed>);
 
+/// A suggested group size (0 for none, else 2 to 40) and a one-line "What to expect" of at most
+/// 150 bytes without markup or control characters: the server's and the addon's own rules.
+pub fn valid_details(group_size: i64, expect: &str) -> bool {
+    (group_size == 0 || (2..=40).contains(&group_size)) && expect.len() <= 150 && !expect.chars().any(|c| c == '|' || c.is_control())
+}
+
 pub fn render_data(archive: &Archive) -> String {
     let generated = archive.generated;
     let mut scopes: BTreeMap<&str, Board> = BTreeMap::new();
@@ -120,6 +126,13 @@ pub fn render_data(archive: &Archive) -> String {
             // A Story Event (addon 0.9.3); an older addon ignores the extra field.
             if n.story && n.category == 4 {
                 s.push_str("\t\t\t\t\tstory = true,\n");
+            }
+            // The host's suggested group size and "What to expect" line (addon 1.0.5); an older
+            // addon ignores them. Only well-formed ones are written; the addon checks them again.
+            if n.details_revision > 0 && valid_details(n.group_size, &n.expect) {
+                s.push_str(&format!("\t\t\t\t\tgroupSize = {},\n", n.group_size));
+                s.push_str(&format!("\t\t\t\t\texpect = {},\n", lua_string(&n.expect)));
+                s.push_str(&format!("\t\t\t\t\tdetailsRevision = {},\n", n.details_revision));
             }
             s.push_str("\t\t\t\t},\n");
         }
@@ -395,6 +408,9 @@ pub fn read_data(src: &[u8]) -> Result<Archive> {
                 location: s("location")?,
                 body: s("body")?,
                 story: field(t, "story").and_then(Value::as_bool).unwrap_or(false),
+                group_size: field(t, "groupSize").and_then(Value::as_int).unwrap_or(0),
+                expect: field(t, "expect").and_then(Value::as_bytes).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default(),
+                details_revision: field(t, "detailsRevision").and_then(Value::as_int).unwrap_or(0),
             });
         }
         let reply_table = scope.as_table().and_then(|s| field(s, "replies")).and_then(Value::as_table);
@@ -618,7 +634,7 @@ mod tests {
         let story = crate::records::Notice {
             scope: "3:123".into(), id: "alice-testrealm:1800000000000".into(), owner: "alice-testrealm".into(), author: "Alice-TestRealm".into(),
             revision: 1, created: 1_800_000_000, expires: 1_800_007_200, start: 1_800_000_000, category: 4, cancelled: false,
-            title: "Title".into(), location: String::new(), body: "Body".into(), story: true,
+            title: "Title".into(), location: String::new(), body: "Body".into(), story: true, group_size: 0, expect: String::new(), details_revision: 0,
         };
         let gathering = crate::records::Notice { id: "alice-testrealm:1800000000001".into(), story: false, ..story.clone() };
         let archive = Archive { generated: 1, notices: vec![story.clone(), gathering.clone()], replies: vec![], removed: vec![] };
@@ -633,11 +649,28 @@ mod tests {
     }
 
     #[test]
+    fn group_size_and_what_to_expect_reach_the_data_file() {
+        let parsed: crate::records::Notice = serde_json::from_str(r#"{"scope":"3:123","id":"a-b:1","owner":"a-b","author":"A-B","revision":1,"created":1,"expires":2,"start":1,"category":1,"cancelled":false,"title":"t","location":"","body":"b","groupSize":6,"expect":"A quiet \"mystery\"","detailsRevision":1800000000000}"#).unwrap();
+        assert_eq!((parsed.group_size, parsed.expect.as_str(), parsed.details_revision), (6, "A quiet \"mystery\"", 1_800_000_000_000));
+        let cleared = crate::records::Notice { id: "a-b:2".into(), group_size: 0, expect: String::new(), details_revision: 5, ..parsed.clone() };
+        let never = crate::records::Notice { id: "a-b:3".into(), group_size: 0, expect: String::new(), details_revision: 0, ..parsed.clone() };
+        let bad = crate::records::Notice { id: "a-b:4".into(), group_size: 99, ..parsed.clone() };
+        let archive = Archive { generated: 1, notices: vec![parsed.clone(), cleared.clone(), never.clone(), bad.clone()], replies: vec![], removed: vec![] };
+        let text = render_data(&archive);
+        assert_eq!(text.matches("detailsRevision").count(), 2, "a cleared one is written so the addon clears it; a bad one is not");
+        let back = read_data(text.as_bytes()).unwrap();
+        assert_eq!(&back.notices[..3], &[parsed.clone(), cleared, never][..]);
+        assert_eq!(back.notices[3].details_revision, 0);
+        // The game's own records never carry them on upload.
+        assert!(!serde_json::to_string(&crate::records::Notice { group_size: 0, expect: String::new(), details_revision: 0, ..parsed }).unwrap().contains("expect"));
+    }
+
+    #[test]
     fn reply_lines_round_trip_through_the_data_file() {
         let notice = crate::records::Notice {
             scope: "3:123".into(), id: "alice-testrealm:1800000000000".into(), owner: "alice-testrealm".into(), author: "Alice-TestRealm".into(),
             revision: 1, created: 1_800_000_000, expires: 1_800_007_200, start: 1_800_000_000, category: 1, cancelled: false,
-            title: "Title".into(), location: String::new(), body: "Body".into(), story: false,
+            title: "Title".into(), location: String::new(), body: "Body".into(), story: false, group_size: 0, expect: String::new(), details_revision: 0,
         };
         let with_line = Reply {
             scope: "3:123".into(), notice_id: notice.id.clone(), respondent: "bob-testrealm".into(), revision: 5,

@@ -1,5 +1,5 @@
 local _, E = ...
-E.version = "1.0.4"
+E.version = "1.0.5"
 -- What members read for each kind of notice. Only the number travels between players and to the
 -- server, so these words can change without touching the protocol. Since 0.9.3 (19 November 2026,
 -- the owner's decision after the staff meeting) there are three kinds of event: a Story Event and
@@ -30,6 +30,14 @@ function E.Clean(value, limit)
     -- Escape WoW markup and strip controls; text is always data, never Lua.
     value = value:gsub("|", ""):gsub("[%z\1-\8\11\12\14-\31\127]", "")
     return value:sub(1, limit or 1600)
+end
+
+-- The host's suggested group size beside the count (1.0.5): "4 of about 6 joining", or "11
+-- joining, the host planned for about 10" once more have joined. A guide only, never a limit.
+function E.GroupLine(size, joining, short)
+    if not size then return nil end
+    if joining > size then return short and (joining .. " (about " .. size .. ")") or (joining .. " joining, the host planned for about " .. size) end
+    return short and (joining .. " of about " .. size) or (joining .. " of about " .. size .. " joining")
 end
 
 function E.Trim(value)

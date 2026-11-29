@@ -356,6 +356,21 @@ pub struct GuildEvent {
     /// Whether the server takes answers for this event (false once it has ended).
     #[serde(default = "answers_open")]
     pub can_reply: bool,
+    /// How many said "I will join" (absent on older servers).
+    #[serde(default)]
+    pub answers: Option<EventAnswers>,
+    /// The host's suggested group size and "What to expect" line (29 November 2026): a guide, never
+    /// a limit. None and "" when not set, or on older servers.
+    #[serde(default)]
+    pub group_size: Option<i64>,
+    #[serde(default)]
+    pub expect: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventAnswers {
+    #[serde(default)]
+    pub joining: i64,
 }
 
 fn answers_open() -> bool {

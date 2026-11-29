@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ANSWER_DECLINE, ANSWER_JOIN, api, kindName, type CharactersView, type Notice } from "./api";
 import { Arrow } from "./UI";
-import { displayName, isGoing, openEvent, serverWhen } from "./events";
+import { displayName, groupLine, isGoing, openEvent, serverWhen } from "./events";
 
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "Could not send your answer.");
 
@@ -79,6 +79,10 @@ export function EventDetails({ event, characters, onClose, onAnswered }: Props) 
     <p className="event-details-time">{serverWhen(event.start, true)}</p>
     {event.location && <p>{event.location}</p>}
     <p className="set-note">Posted by {event.authorName || displayName(event.author)}</p>
+    {(groupLine(event) || event.expect) && <div className="event-expect">
+      {groupLine(event) && <p className="event-group">{groupLine(event)}</p>}
+      {event.expect && <p><strong>What to expect:</strong> {event.expect}</p>}
+    </div>}
     <div className="event-full-text">{event.body}</div>
     {fromServer && open
       ? <Answer event={event} characters={characters} onAnswered={onAnswered} />

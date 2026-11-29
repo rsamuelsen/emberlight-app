@@ -24,6 +24,17 @@ export function serverWhen(at: number, full = false) {
   const otherDay = ["year", "month", "day"].some(k => server[k] !== local[k]);
   return (full ? fmtLong : fmtTime).format(at * 1000) + " server time" + (differs ? " (" + (otherDay ? localLong : localTime).format(at * 1000) + " your time)" : "");
 }
+/**
+ * The host's suggested group size as a plain line (29 November 2026): "4 of about 6 joining", or
+ * "11 joining, the host planned for about 10" once more have joined. A guide only: nobody is
+ * stopped from joining. Null when the host set none.
+ */
+export function groupLine(n: Pick<Notice, "groupSize" | "joining">): string | null {
+  if (!n.groupSize) return null;
+  if (n.joining === undefined) return `Planned for about ${n.groupSize}`;
+  return n.joining > n.groupSize ? `${n.joining} joining, the host planned for about ${n.groupSize}` : `${n.joining} of about ${n.groupSize} joining`;
+}
+
 export const isGoing = (n: Notice) => !!n.ownReplies?.some(r => r.response === "I will join");
 
 export const displayName = (author: string) => author.split("-")[0];

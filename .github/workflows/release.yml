@@ -136,7 +136,13 @@ jobs:
           merge-multiple: true
       - name: Addon zip, update list and checksums
         run: |
+          # The addon zip is made twice: with the addon version in the name (so downloads from the
+          # release page are told apart), and under the plain name the website and the README link to
+          # (.../releases/latest/download/Emberlight-addon.zip). Same contents.
+          addon=$(sed -n 's/^## Version: *//p' Emberlight/Emberlight.toc | tr -d '\r')
+          case "$addon" in ''|*[!0-9.]*) echo "Emberlight.toc has no plain Version." >&2; exit 1;; esac
           zip -qr dist/Emberlight-addon.zip Emberlight -x '*.DS_Store'
+          cp dist/Emberlight-addon.zip "dist/Emberlight-addon-${addon}.zip"
           cp "dist/Emberlight-Companion_${VERSION}_x64-setup.exe" dist/Emberlight-Companion-Setup.exe
           node -e '
             const fs = require("fs");
@@ -156,7 +162,7 @@ jobs:
               },
             };
             fs.writeFileSync("dist/latest.json", JSON.stringify(latest, null, 2) + "\n");'
-          (cd dist && sha256sum Emberlight-Companion-Setup.exe Emberlight-Companion-Mac.dmg Emberlight-addon.zip "Emberlight-Companion_${VERSION}_x64-setup.exe" "Emberlight-Companion_${VERSION}_universal.app.tar.gz" > SHA256SUMS.txt)
+          (cd dist && sha256sum Emberlight-Companion-Setup.exe Emberlight-Companion-Mac.dmg Emberlight-addon.zip "Emberlight-addon-${addon}.zip" "Emberlight-Companion_${VERSION}_x64-setup.exe" "Emberlight-Companion_${VERSION}_universal.app.tar.gz" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - uses: actions/attest-build-provenance@v2
         with:
@@ -164,6 +170,7 @@ jobs:
             dist/Emberlight-Companion-Setup.exe
             dist/Emberlight-Companion-Mac.dmg
             dist/Emberlight-addon.zip
+            dist/Emberlight-addon-*.zip
             dist/Emberlight-Companion_*_x64-setup.exe
             dist/Emberlight-Companion_*_universal.app.tar.gz
       # Installed apps ask emberlightrp.com for updates. Files first, the update list last, so the
@@ -200,6 +207,7 @@ jobs:
             dist/Emberlight-Companion-Setup.exe \
             dist/Emberlight-Companion-Mac.dmg \
             dist/Emberlight-addon.zip \
+            "dist/Emberlight-addon-${addon}.zip" \
             dist/SHA256SUMS.txt \
             "dist/Emberlight-Companion_${VERSION}_x64-setup.exe" \
             "dist/Emberlight-Companion_${VERSION}_x64-setup.exe.sig" \

@@ -93,7 +93,7 @@ tracking, analytics or crash reporting.
 - A settings file in the app's folder (`%APPDATA%\org.emberlight.launcher\settings.json` on
   Windows): your WoW folder, game version, your name in the Emberlight Discord and your Discord id,
   and the result of the last sync.
-- Window size and position, alert/reminder preferences, and which announcements you have read. Read marks and reminder history are kept separately for each Discord account, on this computer only. They are never sent to the guild or counted as activity.
+- Window size and position, alert/reminder preferences, and which announcements you have read (kept in the app's settings file and in the app window's own storage). Read marks and reminder history are kept separately for each Discord account, on this computer only. They are never sent to the guild or counted as activity.
 - If you choose Start with Windows, a normal startup registration is added. It is off by default and can be switched off in Settings.
 - Your sign-in, in **Windows Credential Manager** (the Mac keychain on a Mac) under "Emberlight
   Launcher". It stops working after 14 days, or when you sign out.

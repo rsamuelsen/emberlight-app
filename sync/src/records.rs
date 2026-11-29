@@ -35,6 +35,19 @@ pub struct Notice {
     /// never uploaded (the game's own records do not say it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub story: bool,
+    /// The host's suggested group size (29 November 2026; 0 = none) and "What to expect" line, set
+    /// on the website. Like `story`, only the server's download carries them, ordered by
+    /// `details_revision` (0 = never set), and they are written to `Emberlight_Data` for the addon.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub group_size: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expect: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub details_revision: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -710,6 +723,9 @@ fn notice_from(scope: &str, id: &str, t: &Table) -> Result<Notice, String> {
         location: get_str(t, "location", true)?,
         body: get_str(t, "body", false)?,
         story: false,
+        group_size: 0,
+        expect: String::new(),
+        details_revision: 0,
     };
     if get_str(t, "id", false)? != id {
         return Err("stored id does not match its key".into());
@@ -1006,6 +1022,9 @@ mod tests {
             location: String::new(),
             body: "Body".into(),
             story: false,
+            group_size: 0,
+            expect: String::new(),
+            details_revision: 0,
         }
     }
 

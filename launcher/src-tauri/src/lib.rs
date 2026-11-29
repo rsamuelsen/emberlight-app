@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use store::{AddonCheck, Saved, Settings, SyncReport};
+use store::{AddonCheck, ReadMarks, Saved, Settings, SyncReport};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
@@ -341,6 +341,17 @@ fn desktop_settings(app: AppHandle) -> Result<bool, String> {
 fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     if on { app.autolaunch().enable() } else { app.autolaunch().disable() }.map_err(|e| e.to_string())?;
     desktop_settings(app)
+}
+
+/// Add to the announcements a member has marked as read, and return all marks saved for the account.
+/// Saved to the settings file at once, so a restart, a crash or an update cannot lose them; the page
+/// keeps only a copy (Companion 0.4.16).
+#[tauri::command]
+fn remember_read_marks(app: AppHandle, account: String, marks: ReadMarks) -> Result<ReadMarks, String> {
+    let state = app.state::<AppState>();
+    let mut merged = ReadMarks::new();
+    state.update(|s| merged = store::remember_read_marks(s, &account, marks))?;
+    Ok(merged)
 }
 
 #[tauri::command]
@@ -709,6 +720,7 @@ pub fn run() {
             desktop_settings,
             set_autostart,
             update_tray,
+            remember_read_marks,
             overview,
             save_settings,
             sign_in,

@@ -358,8 +358,18 @@ function P.Requests()
                 local n = plain(name, 60)
                 if n and #can < 10 then can[#can + 1] = n end
             end
+            -- Crafting orders (Quartermaster step 1D, Companion 0.4.18): guild or personal, how many
+            -- handed over, the deadline, and the guild bank's materials. Older files have none of these.
+            local reagents = {}
+            for _, g in ipairs(type(r.reagents) == "table" and r.reagents or {}) do
+                local n, c = type(g) == "table" and plain(g.name, 100), type(g) == "table" and tonumber(g.count)
+                if n and c and c >= 1 and #reagents < 12 then reagents[#reagents + 1] = { itemId = tonumber(g.itemId), name = n, count = math.floor(c) } end
+            end
+            local delivered = math.max(0, math.min(quantity, math.floor(tonumber(r.delivered) or 0)))
             out[#out + 1] = { id = id, skill = skill, recipe = recipe, quantity = quantity, forCharacter = who, note = plain(r.note, 300),
-                status = r.status, crafter = plain(r.crafter, 60), mine = r.mine == true, takenByMe = r.takenByMe == true, canMakeWith = can }
+                status = r.status, crafter = plain(r.crafter, 60), mine = r.mine == true, takenByMe = r.takenByMe == true, canMakeWith = can,
+                guild = r.kind == "guild", itemId = tonumber(r.itemId), delivered = delivered, dueAt = tonumber(r.dueAt),
+                usesBank = r.usesBank == true, materials = (r.materials == "set_aside" or r.materials == "taken") and r.materials or "none", reagents = reagents }
         end
     end
     return { generated = tonumber(data.generated), requests = out }
@@ -375,6 +385,33 @@ function P.WaitingForMe()
     local count = 0
     for _, r in ipairs(data and data.requests or {}) do if forMe(r) then count = count + 1 end end
     return count
+end
+
+-- What this member's taken guild orders need from the guild bank, and what they still have to put
+-- in, by item number (step 1D): { [itemId] = { name, take, deliver, orders = { "Bolt of Linen Cloth" } } }.
+-- "take" is the guild's materials set aside for them; "deliver" the made items still to hand over.
+function P.OrderNeeds()
+    local data = P.Requests()
+    local needs = {}
+    local function add(id, name, field, n, order)
+        if not id or n <= 0 then return end
+        local e = needs[id] or { name = name, take = 0, deliver = 0, orders = {} }
+        e[field] = e[field] + n
+        local seen = false
+        for _, o in ipairs(e.orders) do if o == order then seen = true end end
+        if not seen then e.orders[#e.orders + 1] = order end
+        needs[id] = e
+    end
+    for _, r in ipairs(data and data.requests or {}) do
+        if r.takenByMe and r.status == "claimed" and r.guild then
+            local left = r.quantity - r.delivered
+            if r.usesBank and r.materials == "set_aside" then
+                for _, g in ipairs(r.reagents) do add(g.itemId, g.name, "take", g.count * left, r.recipe) end
+            end
+            add(r.itemId, r.recipe, "deliver", left, r.recipe)
+        end
+    end
+    return needs
 end
 
 -- "/emberlight requests" (kept as a shortcut; the Crafting place in the window shows the same).

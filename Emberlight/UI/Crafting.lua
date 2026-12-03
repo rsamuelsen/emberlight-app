@@ -51,7 +51,7 @@ function U.CreateCrafting()
     U.Inlay(page, 8, -144, 944, 492, {.044,.104,.102,.97})
     U.craftView = "requests"
     U.craftTabs = {}
-    for i, view in ipairs({ {"requests", "Requests"}, {"skills", "My professions"}, {"find", "Find a crafter"}, {"bank", "Guild bank"} }) do
+    for i, view in ipairs({ {"requests", "Orders"}, {"skills", "My professions"}, {"find", "Find a crafter"}, {"bank", "Guild bank"} }) do
         U.craftTabs[i] = at(U.Button(page, view[2], 152, function()
             U.craftView = view[1]; U.craftList:SetVerticalScroll(0); U.RefreshCrafting()
         end, "flat"), 38 + (i-1)*160, -102)
@@ -116,9 +116,23 @@ function U.CraftingLines(data, skills)
             elseif r.status == "open" and #r.canMakeWith > 0 then forYou[#forYou + 1] = r end
         end
         if #making > 0 then head("You are making (" .. #making .. ")") end
-        for _, r in ipairs(making) do row({ what(r), "for " .. r.forCharacter, r.skill }, r.note) end
+        for _, r in ipairs(making) do
+            -- Guild orders (step 1D): how many are in, the deadline, and what to take from the bank.
+            local state = r.skill
+            if r.guild then
+                local days = r.dueAt and math.floor((r.dueAt - E.Client.Now()) / 86400)
+                state = (r.delivered > 0 and (r.delivered .. " of " .. r.quantity .. " in, ") or "") .. (not days and "guild order" or days < 0 and "overdue" or days == 0 and "due today" or ("due in " .. days .. (days == 1 and " day" or " days")))
+            end
+            local note = r.note
+            if r.guild and r.usesBank and r.materials == "set_aside" and #r.reagents > 0 then
+                local parts = {}
+                for _, g in ipairs(r.reagents) do parts[#parts + 1] = (g.count * (r.quantity - r.delivered)) .. " x " .. g.name end
+                note = "Take from the guild bank: " .. table.concat(parts, ", ") .. (note and (". " .. note) or "")
+            end
+            row({ what(r), r.guild and "for the guild bank" or ("for " .. r.forCharacter), state }, note)
+        end
         if #forYou > 0 then head("You can make (" .. #forYou .. ")") end
-        for _, r in ipairs(forYou) do row({ what(r), "for " .. r.forCharacter, "with " .. table.concat(r.canMakeWith, ", ") }, r.note) end
+        for _, r in ipairs(forYou) do row({ what(r), r.guild and "for the guild bank" or ("for " .. r.forCharacter), "with " .. table.concat(r.canMakeWith, ", ") }, r.note) end
         if #mine > 0 then head("Your requests (" .. #mine .. ")") end
         for _, r in ipairs(mine) do row({ what(r), "for " .. r.forCharacter, r.crafter and (r.crafter .. " is making it") or "Waiting for a crafter" }) end
     end

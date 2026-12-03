@@ -215,7 +215,9 @@ pub fn render_roster(roster: Option<&RosterCheck>) -> String {
             rank(&m.alt_rank)
         ));
         for c in characters {
-            s.push_str(&format!("\t\t\t{{ name = {}, key = {}, main = {} }},\n", lua_string(&c.name), lua_string(&c.key), c.main));
+            // An Artisan's crafting character carries its own expected rank (addon 1.0.6 reads it).
+            let own_rank = c.rank.as_deref().filter(|r| roster_text(r, 40)).map(|r| format!(", rank = {}", lua_string(r))).unwrap_or_default();
+            s.push_str(&format!("\t\t\t{{ name = {}, key = {}, main = {}{} }},\n", lua_string(&c.name), lua_string(&c.key), c.main, own_rank));
         }
         s.push_str("\t\t} },\n");
     }
@@ -239,10 +241,19 @@ pub fn render_crafting(requests: Option<&CraftRequests>) -> String {
         let note: String = r.note.chars().filter(|c| !c.is_control() && *c != '|').take(300).collect();
         let crafter = r.crafter.as_deref().filter(|c| text(c, 60)).map_or("nil".to_owned(), lua_string);
         let can: Vec<String> = r.can_make_with.iter().filter(|c| text(c, 60)).take(10).map(|c| lua_string(c)).collect();
+        // Crafting orders (Quartermaster step 1D, addon 1.0.6): guild or personal, how many are in,
+        // the deadline, and the guild bank's materials. Older addons ignore these fields.
+        let kind = if r.kind.as_deref() == Some("guild") { "guild" } else { "personal" };
+        let materials = match r.materials.as_deref() { Some("set_aside") => "set_aside", Some("taken") => "taken", _ => "none" };
+        let id_or_nil = |v: Option<i64>| v.filter(|n| *n > 0 && *n < 10_000_000).map_or("nil".to_owned(), |n| n.to_string());
+        let reagents: Vec<String> = r.reagents.iter().filter(|g| text(&g.name, 100) && (1..=1000).contains(&g.count)).take(12)
+            .map(|g| format!("{{ itemId = {}, name = {}, count = {} }}", id_or_nil(g.item_id), lua_string(&g.name), g.count)).collect();
         s.push_str(&format!(
-            "\t\t{{ id = {}, skill = {}, recipe = {}, quantity = {}, forCharacter = {}, note = {}, status = {}, crafter = {}, mine = {}, takenByMe = {}, canMakeWith = {{ {} }}, created = {} }},\n",
+            "\t\t{{ id = {}, skill = {}, recipe = {}, quantity = {}, forCharacter = {}, note = {}, status = {}, crafter = {}, mine = {}, takenByMe = {}, canMakeWith = {{ {} }}, created = {}, kind = {}, itemId = {}, delivered = {}, dueAt = {}, usesBank = {}, materials = {}, reagents = {{ {} }} }},\n",
             r.id, lua_string(&r.skill), lua_string(&r.recipe), r.quantity, lua_string(&r.for_character), lua_string(&note), lua_string(&r.status),
-            crafter, r.mine, r.taken_by_me, can.join(", "), r.created_at
+            crafter, r.mine, r.taken_by_me, can.join(", "), r.created_at,
+            lua_string(kind), id_or_nil(r.item_id), r.delivered.clamp(0, r.quantity), r.due_at.filter(|t| *t > 0).map_or("nil".to_owned(), |t| t.to_string()),
+            r.uses_bank, lua_string(materials), reagents.join(", ")
         ));
     }
     s.push_str("\t},\n}\n");
@@ -615,7 +626,7 @@ mod tests {
         assert!(!render_bank(None).contains(BANK_GLOBAL));
 
         let list = WayfarersGame { generated: 1800000000, wayfarers: vec![
-            WayfarerGame { name: "Alice".into(), main: Some("Alice Example".into()), days: Some(5), group: "hello".into(), quiet_days: Some(0), next_follow_up: Some("2026-11-30".into()), follow_up_by: None, last_follow_up: None, mentor: None, away: None, last_seen: Some(1799990000), characters: vec![RosterCharacter { name: "Alice Example".into(), key: "alice_example".into(), main: true }] },
+            WayfarerGame { name: "Alice".into(), main: Some("Alice Example".into()), days: Some(5), group: "hello".into(), quiet_days: Some(0), next_follow_up: Some("2026-11-30".into()), follow_up_by: None, last_follow_up: None, mentor: None, away: None, last_seen: Some(1799990000), characters: vec![RosterCharacter { name: "Alice Example".into(), key: "alice_example".into(), main: true, rank: None }] },
             WayfarerGame { name: "Odd".into(), main: None, days: None, group: "unknown".into(), quiet_days: None, next_follow_up: None, follow_up_by: None, last_follow_up: None, mentor: None, away: None, last_seen: None, characters: vec![] },
         ] };
         let text = render_wayfarers(Some(&list));
@@ -700,7 +711,7 @@ mod tests {
     #[test]
     fn crafting_file_holds_only_valid_requests() {
         use crate::api::{CraftRequest, CraftRequests};
-        let good = CraftRequest { id: 7, skill: "Blacksmithing".into(), recipe: "Copper Chain Belt".into(), quantity: 2, for_character: "Ann Example".into(), note: "I bring \"bars\"|x".into(), status: "open".into(), crafter: None, mine: false, taken_by_me: false, can_make_with: vec!["Sam Example".into()], created_at: 1_800_000_000 };
+        let good = CraftRequest { id: 7, skill: "Blacksmithing".into(), recipe: "Copper Chain Belt".into(), quantity: 2, for_character: "Ann Example".into(), note: "I bring \"bars\"|x".into(), status: "open".into(), crafter: None, mine: false, taken_by_me: false, can_make_with: vec!["Sam Example".into()], created_at: 1_800_000_000, ..Default::default() };
         let bad = CraftRequest { quantity: 99, ..good.clone() };
         let text = render_crafting(Some(&CraftRequests { generated: 1_800_000_100, requests: vec![good, bad] }));
         let globals = lua::parse(text.as_bytes()).unwrap();
@@ -711,15 +722,30 @@ mod tests {
     }
 
     #[test]
+    fn crafting_file_carries_guild_orders() {
+        use crate::api::{CraftReagent, CraftRequest, CraftRequests};
+        let order = CraftRequest {
+            id: 31, skill: "Tailoring".into(), recipe: "Bolt of Linen Cloth".into(), quantity: 4, for_character: "The guild bank".into(), status: "claimed".into(), taken_by_me: true, created_at: 1_800_000_000,
+            kind: Some("guild".into()), item_id: Some(2996), delivered: 9, due_at: Some(1_800_600_000), uses_bank: true, materials: Some("set_aside".into()),
+            reagents: vec![CraftReagent { item_id: Some(2589), name: "Linen Cloth".into(), count: 2 }, CraftReagent { item_id: None, name: "Bad|name".into(), count: 1 }],
+            ..Default::default()
+        };
+        let text = render_crafting(Some(&CraftRequests { generated: 1_800_000_100, requests: vec![order] }));
+        assert!(lua::parse(text.as_bytes()).is_ok());
+        assert!(text.contains(r#"kind = "guild", itemId = 2996, delivered = 4, dueAt = 1800600000, usesBank = true, materials = "set_aside""#), "{text}");
+        assert!(text.contains(r#"reagents = { { itemId = 2589, name = "Linen Cloth", count = 2 } }"#), "{text}");
+    }
+
+    #[test]
     fn roster_file_holds_only_valid_entries_and_nothing_for_non_officers() {
         use crate::api::{RosterCharacter, RosterMember};
-        let ch = |name: &str, key: &str, main: bool| RosterCharacter { name: name.into(), key: key.into(), main };
+        let ch = |name: &str, key: &str, main: bool| RosterCharacter { name: name.into(), key: key.into(), main, rank: None };
         let roster = RosterCheck {
             generated: 1_800_000_000,
             fresh: true,
             checked_at: Some(1),
             members: vec![
-                RosterMember { rank: Some("kindled".into()), in_game_rank: Some("Ember".into()), alt_rank: Some("Alt".into()), characters: vec![ch("Alice \"Q\" Example", "alice_\"q\"_example", true), ch("Bad", "Bad-Realm", false), ch("Bob Example", "bob_example", false)] },
+                RosterMember { rank: Some("kindled".into()), in_game_rank: Some("Ember".into()), alt_rank: Some("Alt".into()), characters: vec![ch("Alice \"Q\" Example", "alice_\"q\"_example", true), ch("Bad", "Bad-Realm", false), RosterCharacter { rank: Some("Guild Artisan".into()), ..ch("Bob Example", "bob_example", false) }] },
                 RosterMember { rank: None, in_game_rank: None, alt_rank: None, characters: vec![ch("Carol|Example", "carol_example", false)] },
                 RosterMember { rank: None, in_game_rank: None, alt_rank: None, characters: vec![ch("Dan Example", "dan_example", false)] },
             ],
@@ -731,6 +757,7 @@ mod tests {
         let members = field(list, "members").and_then(Value::as_table).unwrap();
         assert_eq!(members.len(), 2, "a member with no valid character is left out");
         assert!(text.contains("alice_\\\"q\\\"_example") && text.contains("main = true") && text.contains("rank = nil") && text.contains("altRank = \"Alt\""));
+        assert!(text.contains("{ name = \"Bob Example\", key = \"bob_example\", main = false, rank = \"Guild Artisan\" }"));
         assert!(!text.contains("Bad-Realm") && !text.contains("Carol"));
         let none = render_roster(None);
         assert!(lua::parse(none.as_bytes()).unwrap().is_empty() && !none.contains("Alice"));

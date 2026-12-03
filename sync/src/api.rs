@@ -97,6 +97,10 @@ pub struct RosterCharacter {
     pub key: String,
     #[serde(default)]
     pub main: bool,
+    /// The in-game rank this one character should hold instead of the member's usual one: "Guild
+    /// Artisan" for an Artisan's crafting character (server 3 December 2026). Older servers leave it out.
+    #[serde(default)]
+    pub rank: Option<String>,
 }
 
 /// A current member: their Discord rank (`guildMaster`, `keeper`, `veteran`, `firstFlame`, `kindled`,
@@ -124,7 +128,7 @@ pub struct CraftRequests {
     pub requests: Vec<CraftRequest>,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CraftRequest {
     pub id: i64,
@@ -144,6 +148,33 @@ pub struct CraftRequest {
     #[serde(default)]
     pub can_make_with: Vec<String>,
     pub created_at: i64,
+    // Crafting orders (Quartermaster step 1D, server 3 December 2026). An older server sends none.
+    /// "personal" or "guild".
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub item_id: Option<i64>,
+    #[serde(default)]
+    pub delivered: i64,
+    #[serde(default)]
+    pub due_at: Option<i64>,
+    #[serde(default)]
+    pub uses_bank: bool,
+    /// "none", "set_aside" or "taken".
+    #[serde(default)]
+    pub materials: Option<String>,
+    /// What one craft needs.
+    #[serde(default)]
+    pub reagents: Vec<CraftReagent>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CraftReagent {
+    #[serde(default)]
+    pub item_id: Option<i64>,
+    pub name: String,
+    pub count: i64,
 }
 
 /// Member-visible recipe data from the same directory as the website. Ignore profile
@@ -545,9 +576,11 @@ impl Client {
         Ok(out)
     }
 
-    /// An officer's guild bank log scans (`POST /v1/admin/contributions/bank/uploads`, addon
-    /// 0.8.14). The server stores each scan once and only lines it has not seen.
-    pub fn upload_bank_scans(&self, scans: &[BankScan]) -> Result<Vec<UploadResult>> {
+    /// Guild bank log scans. An officer's go to `POST /v1/admin/contributions/bank/uploads` (addon
+    /// 0.8.14); every other member's to `POST /v1/bank/reads` (Quartermaster step 1D, addon 1.0.6),
+    /// where the server trusts them less. The server stores each scan once and only new lines.
+    pub fn upload_bank_scans(&self, scans: &[BankScan], officer: bool) -> Result<Vec<UploadResult>> {
+        let path = if officer { "/v1/admin/contributions/bank/uploads" } else { "/v1/bank/reads" };
         #[derive(Serialize)]
         struct Body<'a> {
             scans: &'a [BankScan],
@@ -558,7 +591,7 @@ impl Client {
         }
         let mut out = Vec::new();
         for chunk in scans.chunks(5) {
-            let reply: Reply2 = self.send(self.http.post(self.url("/v1/admin/contributions/bank/uploads")).json(&Body { scans: chunk }))?;
+            let reply: Reply2 = self.send(self.http.post(self.url(path)).json(&Body { scans: chunk }))?;
             out.extend(reply.results);
         }
         Ok(out)

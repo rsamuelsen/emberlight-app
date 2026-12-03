@@ -37,6 +37,14 @@ moves, deposits or withdraws anything and sends nothing to other players. Their 
 on the website every line waits until an officer approves it; approved gold deposits show the
 giver's name and total in the vault's Hall of givers. `/emberlight bank off` stops it.
 
+Since addon 1.0.6, **every member's** addon reads the guild bank's log when they open the guild bank,
+not only officers', and their app uploads it, so the website can fill in the guild's crafting orders
+by itself (an Artisan's made items put in, materials taken out or put back). The website trusts a
+regular member's reading less: a line only one member's game has seen waits as uncertain, and what
+lies in the bank is taken only from officers' and Artisans' readings. Officers can stop one member's
+uploads. `/emberlight bank off` stops it for you. The crafting file above now also holds each order's
+deadline, how many are handed over, and the materials one craft needs.
+
 Since addon 0.9.0 the addon tells guildmates online **which version of the addon** you use, so
 an addon that is out of date can say so when you log in, and officers can see who uses it. The app
 also writes the guild's newest addon version into the game's data folder when it checks for updates. Officers
@@ -81,7 +89,7 @@ tracking, analytics or crash reporting.
 | When | What |
 |---|---|
 | You sign in | Your browser opens the website, which sends you to Discord. Discord is asked only for your name and id and your roles on the Emberlight server. The website throws Discord's access token away straight after. The app never sees your Discord or Battle.net password. |
-| A sync: when the app opens (unless it synced a few minutes ago), when you press Play or Sync now, and after you log out of WoW | Uploads the posts and replies **your own linked characters** wrote in the addon ([`flow.rs`](sync/src/flow.rs)). If you're an officer, also the posts you removed in game. Also up to 50 "verification sightings" from the last week, only from older addons (the in-game `/emberlight verify CODE` was dropped on 26 November 2026): your addon notes the character name and code another member typed, and the app passes it on. And your own linked characters' professions and known recipes, for the website's Professions page, which every guild member can see, plus the professions guildmates' addons shared with yours in game (only members' verified characters are accepted). If you're an officer, also the guild bank log your addon read in the last 30 days. Then it downloads the guild's posts. |
+| A sync: when the app opens (unless it synced a few minutes ago), when you press Play or Sync now, and after you log out of WoW | Uploads the posts and replies **your own linked characters** wrote in the addon ([`flow.rs`](sync/src/flow.rs)). If you're an officer, also the posts you removed in game. Also up to 50 "verification sightings" from the last week, only from older addons (the in-game `/emberlight verify CODE` was dropped on 26 November 2026): your addon notes the character name and code another member typed, and the app passes it on. And your own linked characters' professions and known recipes, for the website's Professions page, which every guild member can see, plus the professions guildmates' addons shared with yours in game (only members' verified characters are accepted). Also the guild bank log your addon read in the last 30 days (since addon 1.0.6 for every member, before only for officers). Then it downloads the guild's posts. |
 | About every 3 minutes while you are signed in, and when the window returns if its information is older than 3 minutes | Asks for guild events, announcements and your linked characters. Overlapping refreshes are combined. |
 | When the app opens and every 4 hours | Asks whether there's a newer addon or app. No sign-in and nothing about you is sent. |
 | You press "I'll join" or "I can't attend" on an event (Companion 0.4.15) | Sends that one answer, with the event and the linked character you chose, to the website, the same request the website's own answer buttons send. Nothing is sent until you press. A character has one answer per event, and the newest replaces the older. |

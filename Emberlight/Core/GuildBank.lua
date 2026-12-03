@@ -18,6 +18,13 @@ local _, E = ...
 -- withdrawn, no setting or text is changed, and nothing is sent to other players. A rank check here
 -- is a convenience: the website checks who uploads. "/emberlight bank off" stops it.
 --
+-- Every member (Quartermaster step 1D, 1.0.6, the owner's decision of 3 December 2026): the log is
+-- read when anyone opens the guild bank, not only officers, so crafting orders fill themselves in.
+-- The website trusts a member's reading less (a line only one member's game has seen waits as
+-- Uncertain, and what lies in the bank counts only from officers and Artisans). While the bank is
+-- open, a member making a guild order sees a small "For your orders" panel beside it with what to
+-- take and what to put in, and those items' slots are lit; item tooltips say "Needed for your order".
+--
 -- Members see the bank in game through the Companion: Emberlight_Data/Bank.lua (global
 -- EmberlightBank) holds what the website last saw, for the Crafting page's Guild bank view
 -- (UI/Crafting.lua) and the "Guild bank: 12" line on item tooltips.
@@ -41,7 +48,8 @@ function B.SetEnabled(on) E.Store.db.settings.readBankLog = on and true or false
 function B.TooltipOn() return E.Store.db and E.Store.db.settings.bankTooltip ~= false end
 function B.SetTooltip(on) E.Store.db.settings.bankTooltip = on and true or false end
 
--- The guild master (rank index 0), Flame Keepers and Officer Alts, as for guild events.
+-- The guild master (rank index 0), Flame Keepers and Officer Alts, as for guild events. Since step 1D
+-- only the chat wording depends on it: every member's game reads the log.
 function B.Officer()
     if not IsInGuild or not IsInGuild() or not GetGuildInfo then return false end
     local _, rank, index = GetGuildInfo("player")
@@ -195,7 +203,7 @@ end
 function B.Lines()
     local all = db() or {}
     local last = all[1]
-    local lines = { B.Enabled() and "The guild bank log and what lies in the bank are read when an officer opens the guild bank." or "Reading the guild bank is switched off. Type /emberlight bank on to switch it on." }
+    local lines = { B.Enabled() and "The guild bank log and what lies in the bank are read when you open the guild bank, for the website's crafting orders and bank pages." or "Reading the guild bank is switched off. Type /emberlight bank on to switch it on." }
     if type(last) == "table" then
         lines[#lines + 1] = "Last read " .. E.Client.Stamp(tonumber(last.at) or 0) .. " server time by " .. tostring(last.character):match("^[^-]+") .. ". Your Companion sends it to the website when the game is closed."
     end
@@ -287,7 +295,11 @@ function B.TooltipLine(tooltip)
     end
     if item then tooltip:AddLine("Guild bank: " .. item.count, 1, .82, .35) end
     if wanted then tooltip:AddLine("Wanted by the guild: " .. wanted.have .. " of " .. wanted.target, 1, .82, .35) end
-    if item or wanted then tooltip:Show() end
+    -- Step 1D: what the member's own guild orders need of this item.
+    local need = id and E.Professions and E.Professions.OrderNeeds and E.Professions.OrderNeeds()[id]
+    if need and need.take > 0 then tooltip:AddLine("Needed for your order: " .. need.take .. " (" .. table.concat(need.orders, ", ") .. ")", .5, .9, .5) end
+    if need and need.deliver > 0 then tooltip:AddLine("Your guild order: put " .. need.deliver .. " in the guild bank", .5, .9, .5) end
+    if item or wanted or need then tooltip:Show() end
 end
 function B.HookTooltips()
     if B.hooked then return end
@@ -303,6 +315,77 @@ function B.HookTooltips()
     end
 end
 
+-- "For your orders" (step 1D): beside the open guild bank, what this member's taken guild orders
+-- need from it and what they still have to put in, from the last Companion sync. The slots holding
+-- those items in the tab on show are lit. Only shows; nothing is clicked or moved.
+function B.OrderLines(needs)
+    local take, put = {}, {}
+    for id, e in pairs(needs or {}) do
+        if e.take > 0 then take[#take + 1] = { id = id, text = e.take .. " x " .. e.name } end
+        if e.deliver > 0 then put[#put + 1] = { id = id, text = e.deliver .. " x " .. e.name } end
+    end
+    local by = function(a, b) return a.text < b.text end
+    table.sort(take, by); table.sort(put, by)
+    local out = {}
+    if #take > 0 then out[#out + 1] = "Take out for your orders:"; for _, x in ipairs(take) do out[#out + 1] = "  " .. x.text end end
+    if #put > 0 then out[#out + 1] = "Put in when made:"; for _, x in ipairs(put) do out[#out + 1] = "  " .. x.text end end
+    return out
+end
+
+-- The game's guild bank buttons: 7 columns of 14 slots (GuildBankColumn1Button1 is slot 1).
+local function slotButton(slot)
+    local column, index = math.floor((slot - 1) / 14) + 1, (slot - 1) % 14 + 1
+    return _G["GuildBankColumn" .. column .. "Button" .. index]
+end
+
+function B.Highlight(needs)
+    local tab = GetCurrentGuildBankTab and tonumber(GetCurrentGuildBankTab())
+    for slot = 1, B.slots do
+        local button = slotButton(slot)
+        if button then
+            local link = tab and GetGuildBankItemLink and GetGuildBankItemLink(tab, slot)
+            local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+            local lit = id and needs[id] and needs[id].take > 0
+            if lit and not button.emberlightGlow then
+                local glow = button:CreateTexture(nil, "OVERLAY")
+                glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+                glow:SetBlendMode("ADD")
+                glow:SetAllPoints(button)
+                button.emberlightGlow = glow
+            end
+            if button.emberlightGlow then button.emberlightGlow:SetShown(lit and true or false) end
+        end
+    end
+end
+
+function B.ShowOrders()
+    local needs = E.Professions and E.Professions.OrderNeeds and E.Professions.OrderNeeds() or {}
+    local lines = B.OrderLines(needs)
+    pcall(B.Highlight, needs)
+    if #lines == 0 then if B.ordersFrame then B.ordersFrame:Hide() end; return end
+    local parent = _G.GuildBankFrame
+    if not parent or not CreateFrame then return end
+    local f = B.ordersFrame
+    if not f then
+        f = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        f:SetPoint("TOPLEFT", parent, "TOPRIGHT", 4, -24)
+        f:SetWidth(220)
+        if f.SetBackdrop then f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); f:SetBackdropColor(0, 0, 0, .85) end
+        f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        f.title:SetPoint("TOPLEFT", 10, -10)
+        f.title:SetText("Emberlight: for your orders")
+        f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        f.body:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -6)
+        f.body:SetWidth(200)
+        f.body:SetJustifyH("LEFT")
+        B.ordersFrame = f
+    end
+    f.body:SetText(table.concat(lines, "\n"))
+    f:SetHeight(math.max(48, (f.body:GetStringHeight() or 0) + 34))
+    f:Show()
+end
+function B.HideOrders() if B.ordersFrame then B.ordersFrame:Hide() end end
+
 function B.Start()
     if B.frame or not CreateFrame then return end
     pcall(B.HookTooltips)
@@ -313,13 +396,21 @@ function B.Start()
     local arrived, texts, queue, waiting = {}, {}, {}, nil
     local function read()
         pending = false
-        if not B.open or not B.Enabled() or not B.Officer() then return end
+        if not B.open then return end
+        pcall(B.ShowOrders)
+        if not B.Enabled() then return end
         local scan, count = B.Read(arrived, texts)
         if not scan then return end
         B.Save(scan)
         if not told and count > 0 then
             told = true
-            DEFAULT_CHAT_FRAME:AddMessage("Emberlight: guild bank read (" .. count .. " log lines). Your Companion sends it to the website, where officers approve the log.")
+            -- Officers hear on every visit; other members once a session, so it is not noisy.
+            if B.Officer() then
+                DEFAULT_CHAT_FRAME:AddMessage("Emberlight: guild bank read (" .. count .. " log lines). Your Companion sends it to the website, where officers approve the log.")
+            elseif not B.toldMember then
+                B.toldMember = true
+                DEFAULT_CHAT_FRAME:AddMessage("Emberlight: guild bank log read. Your Companion sends it to the website, which keeps the guild's crafting orders up to date. Type /emberlight bank off to stop.")
+            end
         end
     end
     local function soon()
@@ -355,7 +446,8 @@ function B.Start()
         if B.open then return end
         B.open, told = true, false
         arrived, texts, queue, waiting = {}, {}, {}, nil
-        if not B.Enabled() or not B.Officer() or not QueryGuildBankLog then return end
+        pcall(B.ShowOrders)
+        if not B.Enabled() or not QueryGuildBankLog then return end
         -- Ask for every tab's log and the gold log, the way the Log tab does, then read them.
         local count = tabCount()
         for tab = 1, count do pcall(QueryGuildBankLog, tab) end
@@ -377,13 +469,14 @@ function B.Start()
         if event == "PLAYER_ENTERING_WORLD" then
             if not B.noticed then B.noticed = true; C_Timer.After(10, function() pcall(B.RequestNotice) end) end
         elseif event == "GUILDBANKFRAME_OPENED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" and banker and kind == banker) then opened()
-        elseif event == "GUILDBANKFRAME_CLOSED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and banker and kind == banker) then B.open = false; waiting = nil
+        elseif event == "GUILDBANKFRAME_CLOSED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" and banker and kind == banker) then B.open = false; waiting = nil; pcall(B.HideOrders)
         elseif B.open and event == "GUILDBANKBAGSLOTS_CHANGED" then
             -- The tab asked for has arrived (or an item moved): read again, then ask for the next.
             -- The tab on show is there too, even when it came before the addon asked.
             local shown = current()
             if shown then arrived[shown] = true end
             if waiting then arrived[waiting] = true; waiting = nil; C_Timer.After(.4, nextTab) end
+            pcall(B.ShowOrders)
             soon()
         elseif B.open and event == "GUILDBANK_UPDATE_TEXT" then
             local tab = tonumber(kind) or (GetCurrentGuildBankTab and GetCurrentGuildBankTab())

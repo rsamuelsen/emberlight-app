@@ -127,22 +127,25 @@ pub fn push(client: &Client, files: &[PathBuf], now: i64) -> Result<PushReport> 
     {
         report.professions += results.iter().filter(|r| r.status == "stored").count();
     }
-    // The guild bank log: an officer's scans from the last 30 days, oldest first so the server
-    // compares each with the ones before. The server checks the rank and the character, and keeps
-    // each scan once ("unchanged" after). Optional: a failure never stops the sync, but a refusal
-    // is said so the officer knows.
+    // The guild bank log: scans from the last 30 days, oldest first so the server compares each
+    // with the ones before. Since Quartermaster step 1D every member's scans are sent (officers'
+    // to the officers' route); the server checks the character, trusts a member's reading less,
+    // and keeps each scan once ("unchanged" after). Optional: a failure never stops the sync. An
+    // officer hears about a refusal; for other members it stays quiet (an older server, or an
+    // officer stopped their readings).
     bank.retain(|s: &records::BankScan| now - s.scanned_at < 30 * 86400);
     bank.sort_by_key(|s| s.scanned_at);
     bank.dedup_by(|a, b| a.character == b.character && a.scanned_at == b.scanned_at);
-    if me.officer && !bank.is_empty() {
-        match client.upload_bank_scans(&bank) {
+    if !bank.is_empty() {
+        match client.upload_bank_scans(&bank, me.officer) {
             Ok(results) => {
                 report.bank_scans = results.iter().filter(|r| r.status == "stored").count();
-                for r in results.iter().filter(|r| r.status == "rejected") {
+                for r in results.iter().filter(|r| r.status == "rejected" && me.officer) {
                     report.problems.push(format!("Guild bank log: {}", r.reason.clone().unwrap_or_else(|| "refused by the server".into())));
                 }
             }
-            Err(e) => report.problems.push(format!("The guild bank log was not sent: {e:#}")),
+            Err(e) if me.officer => report.problems.push(format!("The guild bank log was not sent: {e:#}")),
+            Err(_) => {}
         }
     }
     // When guildmates were last in game, from the guild window (addon 0.8.15), for the officers'

@@ -33,7 +33,8 @@ function R.Website()
                 local name = type(ch) == "table" and text(ch.name, 60)
                 local key = type(ch) == "table" and text(ch.key, 120)
                 if name and key and not key:find("[%-%s]") then
-                    member.characters[#member.characters + 1] = { name = name, key = key, main = ch.main == true }
+                    -- An Artisan's crafting character carries its own rank, "Guild Artisan" (1.0.6).
+                    member.characters[#member.characters + 1] = { name = name, key = key, main = ch.main == true, rank = text(ch.rank, 40) }
                     if ch.main == true then member.hasMain = true end
                 end
             end
@@ -68,10 +69,12 @@ function R.Guild()
     return list, total
 end
 
--- The in-game rank a character should have: the member's rank (from Discord) for their main,
+-- The in-game rank a character should have: its own rank when the website gives one (an Artisan's
+-- crafting character, "Guild Artisan", 1.0.6), else the member's rank (from Discord) for their main,
 -- the member's alt rank ("Alt", or "Officer Alt" for an officer) for every other character. Nil when it cannot be told: a main whose member has no
 -- Discord rank, or an alt of a member who has not chosen a main on the website.
 function R.Expected(website, member, character)
+    if character.rank then return character.rank end
     if character.main then return member.inGameRank end
     if member.hasMain then return member.altRank end
 end
@@ -80,7 +83,7 @@ end
 function R.RankOk(website, member, character, entry)
     local expected = R.Expected(website, member, character)
     if not expected then return nil end
-    if character.main and member.rank == "guildMaster" then return entry.index == 0 end
+    if character.main and member.rank == "guildMaster" and not character.rank then return entry.index == 0 end
     return entry.index ~= 0 and entry.rank:lower() == expected:lower()
 end
 

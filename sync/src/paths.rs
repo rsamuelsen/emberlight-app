@@ -214,19 +214,78 @@ pub fn saved_variables(flavor_dir: &Path) -> Vec<AccountFile> {
 /// or without addons. The realm is written the way the game reports it to addons (no spaces or
 /// hyphens).
 pub fn character_folders(flavor_dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = character_dirs(flavor_dir).into_iter().map(|(name, _)| name).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Each character folder with its "Name-Realm" (see `character_folders`).
+fn character_dirs(flavor_dir: &Path) -> Vec<(String, PathBuf)> {
     let dirs = |p: PathBuf| fs::read_dir(p).into_iter().flatten().flatten().filter(|e| e.path().is_dir());
     let name = |e: &fs::DirEntry| e.file_name().into_string().ok();
-    let mut out: Vec<String> = dirs(flavor_dir.join("WTF").join("Account"))
+    dirs(flavor_dir.join("WTF").join("Account"))
         .flat_map(|account| dirs(account.path()))
         .filter(|realm| realm.file_name() != "SavedVariables")
         .flat_map(|realm| {
             let realm_name: String = name(&realm).unwrap_or_default().chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
-            dirs(realm.path()).filter_map(move |c| Some(format!("{}-{}", name(&c)?, realm_name))).collect::<Vec<_>>()
+            dirs(realm.path()).filter_map(move |c| Some((format!("{}-{}", name(&c)?, realm_name), c.path()))).collect::<Vec<_>>()
         })
-        .filter(|full| full.len() <= 120 && !full.starts_with('-') && !full.ends_with('-') && !full.chars().any(|c| c.is_control() || c == '|'))
+        .filter(|(full, _)| full.len() <= 120 && !full.starts_with('-') && !full.ends_with('-') && !full.chars().any(|c| c.is_control() || c == '|'))
+        .collect()
+}
+
+/// "Name-Realm" of the characters played within `recent` whose addon list turns one of `addons`
+/// off. The game writes `AddOns.txt` in the character's folder at logout, one line per addon
+/// ("Emberlight: enabled" or "Emberlight: disabled"); its date is when the character last logged
+/// out. A character with no such file, or an addon it does not name, counts as on.
+pub fn addons_turned_off(flavor_dir: &Path, addons: &[&str], recent: std::time::Duration) -> Vec<String> {
+    let now = std::time::SystemTime::now();
+    let mut out: Vec<String> = character_dirs(flavor_dir)
+        .into_iter()
+        .filter_map(|(name, dir)| {
+            let file = dir.join("AddOns.txt");
+            let changed = fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+            if now.duration_since(changed).unwrap_or_default() > recent {
+                return None;
+            }
+            let text = fs::read_to_string(&file).ok()?;
+            let off = text.lines().filter_map(|line| line.split_once(':')).any(|(addon, state)| {
+                state.trim().eq_ignore_ascii_case("disabled") && addons.iter().any(|a| addon.trim().eq_ignore_ascii_case(a))
+            });
+            off.then_some(name)
+        })
         .collect();
     out.sort();
     out.dedup();
+    out
+}
+
+/// Folders in `Interface/AddOns` that look like a second copy of the addon: any folder whose name
+/// starts with "Emberlight" other than `Emberlight` and `Emberlight_Data` (a zip unpacked as
+/// "Emberlight-main" or "Emberlight (1)"), any other folder holding `Emberlight.toc`, and an
+/// `Emberlight` folder unpacked inside `Emberlight`. The game only loads a folder whose name
+/// matches its .toc file, so such a copy is never used and changes made in it never reach the game.
+pub fn stray_addon_copies(addons_dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(addons_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok().map(|name| (name, e.path())))
+        .filter(|(name, dir)| {
+            let lower = name.to_lowercase();
+            if lower == "emberlight" || lower == "emberlight_data" {
+                return false;
+            }
+            lower.starts_with("emberlight") || dir.join("Emberlight.toc").is_file()
+        })
+        .map(|(name, _)| name)
+        .collect();
+    if addons_dir.join("Emberlight").join("Emberlight").join("Emberlight.toc").is_file() {
+        out.push(format!("Emberlight{}Emberlight", std::path::MAIN_SEPARATOR));
+    }
+    out.sort();
     out
 }
 
@@ -316,5 +375,35 @@ mod tests {
         fs::write(account.join("WOW1/config-cache.wtf"), "").unwrap();
         assert_eq!(character_folders(root.path()), vec!["Alice-Stormrage", "Mira-ArgentDawn", "Tom-AzjolNerub"]);
         assert!(character_folders(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn finds_addons_turned_off() {
+        let root = tempfile::tempdir().unwrap();
+        let flavor = root.path().join("_forever_");
+        let realm = flavor.join("WTF/Account/WOW1/Argent Dawn");
+        for (name, text) in [("Alice", "Emberlight: disabled\nOther: enabled\n"), ("Bob", "Emberlight: enabled\r\nEmberlight_Data: Disabled\r\n"), ("Carol", "Emberlight: enabled\n"), ("Dan", "")] {
+            fs::create_dir_all(realm.join(name)).unwrap();
+            if !text.is_empty() { fs::write(realm.join(name).join("AddOns.txt"), text).unwrap(); }
+        }
+        let off = addons_turned_off(&flavor, &["Emberlight", "Emberlight_Data"], std::time::Duration::from_secs(3600));
+        assert_eq!(off, vec!["Alice-ArgentDawn".to_string(), "Bob-ArgentDawn".to_string()]);
+        assert_eq!(character_folders(&flavor).len(), 4);
+    }
+
+    #[test]
+    fn finds_stray_addon_copies() {
+        let root = tempfile::tempdir().unwrap();
+        let addons = root.path().join("AddOns");
+        for dir in ["Emberlight", "Emberlight_Data", "Emberlight-main", "OtherAddon", "Copy/"] {
+            fs::create_dir_all(addons.join(dir)).unwrap();
+        }
+        fs::write(addons.join("Emberlight/Emberlight.toc"), "").unwrap();
+        fs::write(addons.join("Copy/Emberlight.toc"), "").unwrap();
+        assert_eq!(stray_addon_copies(&addons), vec!["Copy".to_string(), "Emberlight-main".to_string()]);
+        fs::create_dir_all(addons.join("Emberlight/Emberlight")).unwrap();
+        fs::write(addons.join("Emberlight/Emberlight/Emberlight.toc"), "").unwrap();
+        assert_eq!(stray_addon_copies(&addons).len(), 3);
+        assert!(stray_addon_copies(&root.path().join("missing")).is_empty());
     }
 }

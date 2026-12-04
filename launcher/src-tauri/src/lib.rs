@@ -221,7 +221,7 @@ async fn sign_out(app: AppHandle) -> Result<Overview, String> {
             None => true,
         };
         let cleared = store::clear_token();
-        let _ = update_tray(app.clone(), None);
+        let _ = update_tray(app.clone(), None, None);
         app.state::<AppState>().update(|s| {
             s.settings.member_name = None;
             s.settings.discord_id = None;
@@ -354,13 +354,49 @@ fn remember_read_marks(app: AppHandle, account: String, marks: ReadMarks) -> Res
     Ok(merged)
 }
 
+/// The tray icon with a small red mark, for when a sync failed or something needs the member
+/// (Companion 1.0.0). Raw 64x64 RGBA made from icons/64x64.png, so no image decoder is needed.
+static TRAY_ALERT_ICON: &[u8] = include_bytes!("../icons/tray-alert-64.rgba");
+static TRAY_ALERT_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// The tray tooltip (the next guild event) and, since 1.0.0, the red mark when `alert` is true.
 #[tauri::command]
-fn update_tray(app: AppHandle, next_event: Option<String>) -> Result<(), String> {
+fn update_tray(app: AppHandle, next_event: Option<String>, alert: Option<bool>) -> Result<(), String> {
     if let Some(tray) = app.tray_by_id("main") {
-        let text = next_event.filter(|s| !s.trim().is_empty()).map(|s| format!("Emberlight Companion\n{}", s.chars().take(100).collect::<String>())).unwrap_or_else(|| "Emberlight Companion".into());
+        let alert = alert.unwrap_or(false);
+        let mut text = "Emberlight Companion".to_string();
+        if alert { text.push_str("\nSomething needs your attention"); }
+        if let Some(event) = next_event.filter(|s| !s.trim().is_empty()) { text.push('\n'); text.extend(event.chars().take(100)); }
         tray.set_tooltip(Some(text)).map_err(|e| e.to_string())?;
+        if TRAY_ALERT_SHOWN.swap(alert, Ordering::SeqCst) != alert {
+            let icon = if alert { Some(tauri::image::Image::new(TRAY_ALERT_ICON, 64, 64)) } else { app.default_window_icon().cloned() };
+            tray.set_icon(icon).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
+}
+
+/// Opens the game's AddOns folder in Explorer or Finder, so the member can remove a stray copy of
+/// the addon by hand (Companion 1.0.0). The Companion never deletes it itself.
+#[tauri::command]
+fn open_addons_folder(app: AppHandle) -> Result<(), String> {
+    let settings = app.state::<AppState>().settings();
+    let root = game::root(&settings)?;
+    let dir = emberlight_sync::paths::flavor_dir(&root, &settings.flavor).map_err(|e| e.to_string())?;
+    let addons = emberlight_sync::paths::addons_dir(&dir);
+    app.opener().open_path(addons.display().to_string(), None::<&str>).map_err(|e| format!("Could not open the folder ({e})."))
+}
+
+/// After the game closes the window is usually hidden, so a failed sync would go unseen: say so in
+/// a notification (Companion 1.0.0). Nothing is sent when the window is showing.
+fn notify_sync_failed(app: &AppHandle) {
+    let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    if visible { return; }
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder()
+        .title("Your guild data did not sync")
+        .body("Nothing was lost. Open Emberlight Companion to try again.")
+        .show();
 }
 
 /// A Windows notification: a new guild event, or one the member joins starting soon. Sent from
@@ -611,7 +647,7 @@ fn monitor_game(app: AppHandle) {
             } else {
                 // WoW writes SavedVariables before it exits; give the file system a moment.
                 std::thread::sleep(Duration::from_secs(2));
-                record_sync(&app);
+                if record_sync(&app).is_some_and(|report| report.error.is_some()) { notify_sync_failed(&app); }
                 state.watching.store(false, Ordering::SeqCst);
             }
             let _ = app.emit("overview-changed", ());
@@ -634,7 +670,7 @@ pub fn run() {
         // Must be first. A quiet login launch never steals focus from an existing instance.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| { if !args.iter().any(|a| a == "--quiet") { show_window(app); } }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--quiet"])))
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED).build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::POSITION).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -696,7 +732,7 @@ pub fn run() {
                         });
                     }
                     "play" => { let handle = app.clone(); tauri::async_runtime::spawn(async move { if play(handle.clone()).await.is_err() { show_window(&handle); } }); }
-                    "quit" => { let _ = app.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED); app.exit(0); },
+                    "quit" => { let _ = app.save_window_state(StateFlags::POSITION); app.exit(0); },
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -720,6 +756,7 @@ pub fn run() {
             desktop_settings,
             set_autostart,
             update_tray,
+            open_addons_folder,
             remember_read_marks,
             overview,
             save_settings,

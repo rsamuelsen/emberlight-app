@@ -38,8 +38,9 @@ That's it. Press **Play** whenever you like.
 - Closing the window keeps the Companion running in the tray, beside the clock, so it can tell you
   about new guild events. To quit, right-click the Emberlight icon there and choose **Quit**. You
   can change this in Settings.
-- When there's a new version, the Companion offers **Restart to update**. You never need to
-  download it again, and it never installs itself without you pressing the button.
+- When there's a new version, the Companion shows an **Update** button. Press it and the Companion
+  closes for a few seconds, updates and opens again by itself. You never need to download it
+  again, and it never updates itself without you pressing the button.
 - The Companion also keeps the addon up to date by itself while the game is closed. To turn that
   off, clear **Update the addon by itself** in its Settings.
 - What it reads and sends: [PRIVACY.md](PRIVACY.md).

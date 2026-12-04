@@ -124,7 +124,7 @@ itself never counts as activity.
 
 In the app's Settings: installing addon updates by itself ("Update the addon by itself"), Windows
 new-event alerts, personal event reminders (15 minutes or one hour), starting quietly with Windows, and staying in the tray (beside the clock) when you close the window. The app
-never installs a new version of itself on its own: it offers **Restart to update** and waits for
+never installs a new version of itself on its own: it shows an **Update** button and waits for
 you. The bug-report button copies a limited summary to your clipboard, never sends it. Account names, Discord IDs, tokens, personal folder paths and identifying error details are excluded.
 
 If you quit the app from the tray, it does nothing until you open it again or your next sign-in if you chose Start with Windows.

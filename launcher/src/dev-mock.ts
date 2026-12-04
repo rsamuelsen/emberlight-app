@@ -1,9 +1,13 @@
 // Browser preview only (vite dev without Tauri). Never bundled into the app: api.ts loads it
 // behind import.meta.env.DEV. Notices come from the shared test fixtures, moved to the present.
-// Preview address options: ?state=fresh | empty | error | ingame | syncing | update, ?view=ledger |
-// characters | news | setup, ?page=events | news, and ?still to switch off animation.
+// Preview address options: ?state=fresh | empty | error | ingame | syncing | update | refused |
+// signedout | launch-failed | signout-race | problems, ?view=settings | setup, and ?still to switch off animation.
+// Since Companion 1.0.0 the app shows no announcements or events; the commands stay mocked because
+// the Rust side still has them (reminders read the official events).
 import fixture from "../../shared/fixtures/expected/alice-guild.notices.json";
-import type { Announcement, CharactersView, Notice, Overview } from "./api";
+import type { CharactersView, Notice, Overview } from "./api";
+
+interface Announcement { id: string; author: string; content: string; createdAt: number; editedAt: number; url: string }
 
 const now = () => Math.floor(Date.now() / 1000);
 // The announcements keep one clock for the whole browser tab, so a reload (a "restart") does not look like an edit.
@@ -51,10 +55,12 @@ let state: Overview = {
 };
 
 if (view === "fresh") {
-  state = { ...state, signedIn: false, notices: [], archiveWritten: null, lastSync: null, addon: { installed: null, previous: null }, lastAddonCheck: null, settings: { ...state.settings, wowRoot: null, server: "", memberName: null }, wow: { ...state.wow, root: null, problem: "World of Warcraft was not found in the usual place.", flavors: [], forever: [], emberlight: null, accounts: [] } };
+  state = { ...state, signedIn: false, notices: [], archiveWritten: null, lastSync: null, addon: { installed: null, previous: null }, lastAddonCheck: null, settings: { ...state.settings, wowRoot: null, server: "http://127.0.0.1:8787", memberName: null }, wow: { ...state.wow, root: null, problem: "World of Warcraft was not found in the usual place.", flavors: [], forever: [], emberlight: null, accounts: [] } };
 }
 if (view === "empty") state = { ...state, notices: [] };
 if (view === "error") state = { ...state, lastSync: { ...state.lastSync!, error: "Could not reach the Emberlight server." } };
+// ?state=problems: the addon turned off for a character, and a stray copy in AddOns (1.0.0).
+if (view === "problems") state = { ...state, wow: { ...state.wow, addonOff: ["Alice-ArgentDawn"], addonCopies: ["Emberlight-main"] } };
 if (view === "ingame") state = { ...state, watching: true, wow: { ...state.wow, gameRunning: true, running: ["wow.exe"] } };
 // ?state=update: a newer addon and a newer Companion are both waiting (auto-update switched off).
 if (view === "update") {
@@ -161,7 +167,8 @@ export async function handle(cmd: string, args?: Record<string, unknown>): Promi
   switch (cmd) {
     case "desktop_settings": return autostart;
     case "set_autostart": autostart = !!args?.on; return autostart;
-    case "update_tray":
+    case "update_tray": (window as unknown as { __emberlightTray: unknown }).__emberlightTray = args; return;
+    case "open_addons_folder":
     case "notify": return;
     case "overview":
       if (view === "startup-error") throw "Could not read the Companion settings.";

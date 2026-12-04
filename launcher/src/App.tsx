@@ -1,90 +1,63 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Agenda, type EventsView } from "./Agenda";
-import { NewsReader } from "./Announcements";
-import { api, eventAsNotice, inTauri, type Announcement, type LauncherUpdate, type UpdateProgress, type Notice, type Overview } from "./api";
-import { adventures, officialEvents, fmtTime, useNow } from "./events";
-import { Home } from "./Home";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, charactersUrl, eventUrl, inTauri, openInBrowser, PORTAL, type LauncherUpdate, type Overview, type UpdateProgress } from "./api";
 import { checkNotifications, clearReminderSession } from "./notifications";
-import { Lantern, type LanternMood } from "./Lantern";
-import { Scene, type RoadState } from "./Scene";
-import { Characters } from "./Characters";
 import { Settings } from "./Settings";
-import { StatusCard } from "./StatusCard";
-import { setupDone, setupState, Welcome } from "./Welcome";
+import { Setup, setupDone, setupState } from "./Setup";
 import { useGuildData } from "./useGuildData";
-import { EventDetails } from "./EventDetails";
-import { announcementUnread, markAnnouncementRead, restoreReadMarks } from "./readMarks";
-import { syncSummary, syncRecovery } from "./syncStatus";
+import { syncRecovery, syncShort } from "./syncStatus";
+import { eventWhen, syncedWhen, useNow } from "./time";
+import { isNewer } from "./versions";
+import { External } from "./Icons";
 import crest from "./assets/crest.png";
+import flame from "./assets/flame.png";
 
-const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+/** The website did not answer: no connection, or a server error page (5xx). */
+const unreachable = (text: string | null | undefined) => !!text && /could not reach the emberlight server|refused the request \(5\d\d/i.test(text);
+/** "Alice" from "Alice-ArgentDawn" (character names never hold a hyphen). */
+const characterName = (full: string) => full.split("-")[0];
+const nameList = (names: string[]) => names.length <= 2 ? names.join(" and ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : "Something went wrong.");
 
-type Page = "home" | "events" | "characters" | "news" | "settings";
-const ICONS: Record<Page, string> = {
-  home: "M3 10.5 10 4l7 6.5M5 9v8h10V9",
-  events: "M4 4h12v13H4zM4 7h12M7 2v3M13 2v3",
-  characters: "M10 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM3.5 17.5c1-3.6 3.6-5.5 6.5-5.5s5.5 1.9 6.5 5.5",
-  news: "M3 7l9-4v14l-9-4zM12 6a4 4 0 0 1 0 8",
-  settings: "M10 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM10 2v2.3M10 15.7V18M4.2 4.2l1.6 1.6M14.2 14.2l1.6 1.6M2 10h2.3M15.7 10H18M4.2 15.8l1.6-1.6M14.2 5.8l1.6-1.6",
-};
-const PAGES: [Page, string][] = [
-  ["home", "Home"],
-  ["events", "Events"],
-  ["characters", "Characters"],
-  ["news", "Announcements"],
-];
-const PAGE_DESCRIPTION: Record<Page, string> = {
-  home: "Events, announcements and members’ adventures.",
-  events: "Find your next gathering with the guild.",
-  characters: "Your linked characters and verification requests.",
-  news: "The latest from the guild’s Discord.",
-  settings: "Your account, game and Companion preferences.",
-};
-const PAGE_NAME: Record<Page, string> = { home: "Home", events: "Events", characters: "Characters", news: "Announcements", settings: "Settings" };
-
-function syncedAt(at: number) {
-  const d = new Date(at * 1000);
-  return new Date().toDateString() === d.toDateString() ? clock.format(d) : `${day.format(d)}, ${clock.format(d)}`;
-}
-
-async function windowAction(action: "minimize" | "startDragging" | "toggleMaximize") {
+async function windowAction(action: "minimize") {
   if (!inTauri) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   await getCurrentWindow()[action]();
 }
 
-function WindowButtons() {
-  const [maximized, setMaximized] = useState(false);
-  useEffect(() => {
-    if (!inTauri) return;
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-      const window = getCurrentWindow();
-      const update = () => window.isMaximized().then(value => { if (!disposed) setMaximized(value); });
-      await update();
-      const stop = await window.onResized(update);
-      if (disposed) stop(); else unlisten = stop;
-    });
-    return () => { disposed = true; unlisten?.(); };
-  }, []);
+/** A wrench for Settings: open jaw at the top right, handle to the bottom left. */
+const WRENCH = "M12.4 4.3a4.2 4.2 0 0 0-4.5 5.6l-5 5a1.6 1.6 0 0 0 2.3 2.3l5-5a4.2 4.2 0 0 0 5.6-4.5l-2.5 2.5-2.4-.5-.5-2.4z";
+
+/** The title bar: crest and name (dragging moves the window), Settings, minimise and close. */
+function TitleBar({ onSettings, settingsOpen }: { onSettings?: () => void; settingsOpen?: boolean }) {
   return (
-    <>
+    <header className="titlebar" data-tauri-drag-region>
+      <img className="titlebar-crest" src={crest} alt="" data-tauri-drag-region />
+      <span className="titlebar-name" data-tauri-drag-region>Emberlight<small data-tauri-drag-region>Companion</small></span>
+      <span className="titlebar-space" data-tauri-drag-region />
+      {onSettings && (
+        <button className={`stud${settingsOpen ? " is-on" : ""}`} aria-label="Settings" aria-pressed={settingsOpen} title="Settings" onClick={onSettings}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d={WRENCH} /></svg>
+        </button>
+      )}
       <button className="stud" aria-label="Minimise" onClick={() => windowAction("minimize")}>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.5 H9.5" /></svg>
       </button>
-      <button className="stud" aria-label={maximized ? "Restore window" : "Maximise"} onClick={() => windowAction("toggleMaximize")}>
-        <svg viewBox="0 0 12 12" aria-hidden="true"><path d={maximized ? "M4 2h6v6M2 4h6v6H2z" : "M2 2h8v8H2z"} /></svg>
-      </button>
-      <button className="stud stud-close" aria-label="Close" onClick={() => (inTauri ? api.closeWindow() : undefined)}>
+      <button className="stud" aria-label="Close" onClick={() => (inTauri ? api.closeWindow() : undefined)}>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3 L9 9 M9 3 L3 9" /></svg>
       </button>
-    </>
+    </header>
   );
 }
 
+interface Attention { key: string; tone: "bad" | "warn"; title: string; note?: string; action?: { label: string; run: () => void; external?: boolean; disabled?: boolean } }
+
+/**
+ * Emberlight Companion 1.0.0 (December 2026): a small sync tool. One window with Play, the guild
+ * sync, the addon's and the Companion's versions, and a "Needs your attention" box that only
+ * appears when something is wrong. Events, announcements and characters are read on the member
+ * portal and in game; there are no pages for them here any more.
+ */
 export function App() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const authEpoch = useRef(0);
@@ -92,25 +65,16 @@ export function App() {
   const applyOverview = (next: Overview) => { if (!signingOut.current) setOverview(next); };
   const [busy, setBusy] = useState<"sync" | "play" | "addon" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [page, setPage] = useState<Page>("home");
-  const openSettings = () => setPage("settings");
-  const [eventsView, setEventsView] = useState<EventsView>("guild");
-  // The first-run guide: decided once, when the app opens, and shown until the member leaves it.
+  const [view, setView] = useState<"main" | "settings">("main");
+  // The first-run screen: decided once, when the app opens, and shown until the member leaves it.
   const [guide, setGuide] = useState<boolean | null>(null);
-  const [newsId, setNewsId] = useState<string | null>(null);
   const now = useNow();
-  const [selectedEvent, setSelectedEvent] = useState<Notice | null>(null);
-  const [foreground, setForeground] = useState(() => !document.hidden && document.hasFocus());
-  const [, setReadRevision] = useState(0);
-  const [marksFor, setMarksFor] = useState<string | null>(null);
   const [notificationRevision, setNotificationRevision] = useState(0);
   const [launchProgress, setLaunchProgress] = useState<UpdateProgress | null>(null);
   useEffect(() => {
-    const update = () => setForeground(!document.hidden && document.hasFocus());
-    window.addEventListener("focus", update); window.addEventListener("blur", update); document.addEventListener("visibilitychange", update);
-    const notificationSettings = () => setNotificationRevision(n => n + 1);
-    window.addEventListener("emberlight-notification-settings", notificationSettings);
-    return () => { window.removeEventListener("focus", update); window.removeEventListener("blur", update); document.removeEventListener("visibilitychange", update); window.removeEventListener("emberlight-notification-settings", notificationSettings); };
+    const changed = () => setNotificationRevision(n => n + 1);
+    window.addEventListener("emberlight-notification-settings", changed);
+    return () => window.removeEventListener("emberlight-notification-settings", changed);
   }, []);
 
   // Each overview refresh also asks the guild-data cache to refresh stale information.
@@ -127,12 +91,11 @@ export function App() {
 
   useEffect(() => {
     if (!import.meta.env.DEV || inTauri) return;
-    import("./dev-mock").then(({ previewView, previewPage }) => {
-      if (previewView === "ledger") setPage("settings");
-      if (previewView === "characters") setPage("characters");
-      if (previewPage === "events" || previewPage === "characters" || previewPage === "news" || previewPage === "settings") setPage(previewPage);
+    import("./dev-mock").then(({ previewView }) => {
+      if (previewView === "settings") setView("settings");
       if (new URLSearchParams(location.search).get("state") === "syncing") act("sync", api.syncNow);
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -142,8 +105,7 @@ export function App() {
     let unlisten: (() => void) | undefined;
     if (inTauri) {
       import("@tauri-apps/api/event").then(async ({ listen }) => {
-        const stops = await Promise.all([listen("overview-changed", refresh), listen<boolean>("window-activity", ({ payload }) => setForeground(payload))]);
-        const stop = () => stops.forEach(fn => fn());
+        const stop = await listen("overview-changed", refresh);
         if (disposed) stop(); else unlisten = stop;
       });
     }
@@ -154,43 +116,41 @@ export function App() {
   const account = signedInNow ? overview?.settings.discordId ?? overview?.settings.memberName ?? "signed-in" : null;
   const notificationAccount = signedInNow ? overview?.settings.discordId ?? null : null;
   const guild = useGuildData(account, refreshed);
-  const { news, characters, charactersProblem, official: officialRaw } = guild;
-  const serverEvents = useMemo(() => guild.official?.map(eventAsNotice) ?? null, [guild.official]);
-  const serverAdventures = useMemo(() => guild.adventures?.map(eventAsNotice) ?? null, [guild.adventures]);
+  const { characters, official, charactersProblem } = guild;
   const accountRead = useRef(false);
   useEffect(() => {
-    if (!signedInNow) { accountRead.current = false; clearReminderSession(); setSelectedEvent(null); return; }
+    if (!signedInNow) { accountRead.current = false; clearReminderSession(); return; }
     if (!accountRead.current) { accountRead.current = true; const epoch = authEpoch.current; api.refreshAccount().then(next => { if (epoch === authEpoch.current && !signingOut.current) setOverview(next); }, () => undefined); }
   }, [signedInNow]);
   useEffect(() => { clearReminderSession(); }, [notificationAccount]);
-  useEffect(() => { if (officialRaw && notificationAccount) void checkNotifications(officialRaw, now, notificationAccount); }, [officialRaw, now, notificationAccount, notificationRevision]);
+  // Reminders and new-event alerts keep working with no events page: they come from the server's list.
+  useEffect(() => { if (official && notificationAccount) void checkNotifications(official, now, notificationAccount); }, [official, now, notificationAccount, notificationRevision]);
+  const nextEvent = signedInNow ? official?.filter(e => e.start > now).sort((a, b) => a.start - b.start)[0] ?? null : null;
+  // The tray's red mark: the sync failed or something in "Needs your attention" is red.
+  const trayAlert = !!overview && (!overview.signedIn || !!overview.lastSync?.error || !overview.wow.root || !!overview.wow.problem || !overview.addon.installed
+    || !!overview.wow.addonOff?.length || unreachable(charactersProblem) || !!characters?.found.length || !!characters?.mine.some(c => c.status === "refused"));
+  useEffect(() => {
+    api.updateTray(nextEvent ? "Next event: " + nextEvent.title : null, trayAlert).catch(() => undefined);
+  }, [nextEvent, trayAlert]);
+
   const [signingIn, setSigningIn] = useState(false);
-  const titleSignIn = async () => {
+  const signIn = async () => {
     if (signingOut.current) return false;
     setSigningIn(true); setProblem(null);
     try { setOverview(await api.signInDiscord()); return true; } catch (e) { setProblem(message(e)); return false; } finally { setSigningIn(false); }
   };
   // "Sign in again" after a failed sync: sign in, then sync at once, so the member sees a fresh result.
-  const signInAndSync = async () => { if (await titleSignIn()) await act("sync", api.syncNow); };
-  const titleSignOut = async () => {
+  const signInAndSync = async () => { if (await signIn()) await act("sync", api.syncNow); };
+  const signOut = async () => {
     signingOut.current = true; authEpoch.current++;
-    clearReminderSession(); setSelectedEvent(null);
+    clearReminderSession();
     setOverview(o => o ? { ...o, signedIn: false } : o);
     try { const next = await api.signOut(); setOverview(next); return next; }
     catch (e) { refresh(); throw e; }
     finally { signingOut.current = false; }
   };
-  useEffect(() => {
-    if (!notificationAccount) { setMarksFor(null); return; }
-    let stale = false;
-    void restoreReadMarks(notificationAccount).then(() => { if (!stale) setMarksFor(notificationAccount); });
-    return () => { stale = true; };
-  }, [notificationAccount]);
-  const markRead = useCallback((item: Announcement) => { if (markAnnouncementRead(notificationAccount, item)) setReadRevision(n => n + 1); }, [notificationAccount]);
-  // Until the saved marks are read in, nothing counts as unread (no flash of "Mark as read" buttons).
-  const isUnread = (item: Announcement) => marksFor === notificationAccount && announcementUnread(notificationAccount, item);
 
-  // When the launcher opens: update the addon if the guild published a newer version (at most
+  // When the Companion opens: update the addon if the guild published a newer version (at most
   // hourly), then sync, unless the game is running or it synced a moment ago.
   const opened = useRef(false);
   const [addonNote, setAddonNote] = useState<string | null>(null);
@@ -210,14 +170,14 @@ export function App() {
     (async () => {
       if (due) await addonUpdate(overview, idle);
       if (sync) await act("sync", api.syncNow);
-      // Last, and quietly: a newer launcher is offered, never installed without asking.
+      // Last, and quietly: a newer Companion is offered, never installed without the member's press.
       api.launcherUpdate().then(launcherResult, () => undefined);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [overview]);
 
   /** Installs a newer addon by itself when the member allows it and the game is closed;
-   *  otherwise only looks, so the versions card can say a new version is ready. */
+   *  otherwise only looks, so Versions can say a new version is ready. */
   async function addonUpdate(o: Overview, idle: boolean) {
     if (idle && o.settings.autoUpdateAddon) {
       const before = o.addon.installed;
@@ -261,24 +221,27 @@ export function App() {
     }
   }
 
+  // The Companion updates itself in the background (Windows: the installer runs hidden, then the
+  // Companion opens again by itself). Only the progress here shows it is happening.
   const [updatingLauncher, setUpdatingLauncher] = useState(false);
   const installLauncher = async () => {
     setUpdatingLauncher(true);
     setProblem(null);
+    setLaunchProgress({ stage: "downloading", downloaded: 0, total: null });
     try {
       await api.installLauncherUpdate();
     } catch (e) {
       setProblem(message(e));
       setUpdatingLauncher(false);
+      setLaunchProgress(null);
     }
   };
-
   useEffect(() => {
     if (!inTauri) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/event").then(({ listen }) => listen<UpdateProgress>("launcher-update-progress", ({ payload }) => {
-      setLaunchProgress(payload); setUpdatingLauncher(payload.stage !== "failed");
+      setLaunchProgress(payload.stage === "failed" ? null : payload); setUpdatingLauncher(payload.stage !== "failed");
     })).then(stop => { if (disposed) stop(); else unlisten = stop; });
     return () => { disposed = true; unlisten?.(); };
   }, []);
@@ -289,16 +252,6 @@ export function App() {
     if (after?.lastAddonCheck) setAddonNote(after.lastAddonCheck.message);
   };
 
-  const events = useMemo(() => serverEvents ?? officialEvents(overview?.notices ?? []), [serverEvents, overview?.notices]);
-  const adventureList = useMemo(() => adventures(serverAdventures ?? overview?.notices ?? [], now), [serverAdventures, overview?.notices, now]);
-  useEffect(() => {
-    const next = signedInNow ? events.find(n => !n.cancelled && n.start > now) : null;
-    api.updateTray(next ? "Next event: " + next.title : null).catch(() => undefined);
-  }, [events, signedInNow, now]);
-  useEffect(() => {
-    if (import.meta.env.DEV && new URLSearchParams(location.search).get("view") === "news") setPage("news");
-  }, []);
-
   useEffect(() => {
     if (!overview || guide !== null) return;
     const forced = import.meta.env.DEV && new URLSearchParams(location.search).get("view") === "setup";
@@ -308,32 +261,60 @@ export function App() {
 
   if (!overview) return (
     <div className="frame is-loading">
-      <header className="titlebar" data-tauri-drag-region>
-        <img className="titlebar-crest" src={crest} alt="" data-tauri-drag-region />
-        <span className="titlebar-name" data-tauri-drag-region>Emberlight <span className="titlebar-sub" data-tauri-drag-region>Companion</span></span>
-        <span className="titlebar-space" data-tauri-drag-region />
-        <WindowButtons />
-      </header>
-      <img src={crest} alt="" width="64" height="64" />
-      <p role="status">{problem ? "Could not open Emberlight Companion." : "Opening Emberlight Companion…"}</p>
-      {problem && <><p className="loading-problem">{problem}</p><button className="btn" onClick={refresh}>Try again</button></>}
+      <TitleBar />
+      <div className="loading">
+        <img src={crest} alt="" width="72" height="72" />
+        <p role="status">{problem ? "Could not open Emberlight Companion." : "Opening Emberlight Companion…"}</p>
+        {problem && <><p className="loading-problem">{problem}</p><button className="btn" onClick={refresh}>Try again</button></>}
+      </div>
     </div>
   );
-  const { wow, signedIn, settings, lastSync } = overview;
 
-  const cold = !wow.root || !!wow.problem;
-  const needsSetup = cold || !overview.addon.installed || !signedIn;
+  if (guide) return (
+    <div className="frame">
+      <TitleBar />
+      <Setup overview={overview} onUpdate={applyOverview} characters={characters} onDone={() => setGuide(false)} />
+    </div>
+  );
+
+  if (view === "settings") return (
+    <div className="frame">
+      <TitleBar onSettings={() => setView("main")} settingsOpen />
+      <Settings
+        overview={overview}
+        onUpdate={applyOverview}
+        onBack={() => setView("main")}
+        launcherUpdate={launcherUpdate}
+        onLauncherUpdate={launcherResult}
+        onInstallLauncher={installLauncher}
+        updatingLauncher={updatingLauncher}
+        onSignOut={signOut}
+        onSetup={() => { setView("main"); setGuide(true); }}
+      />
+    </div>
+  );
+
+  const { wow, signedIn, settings, lastSync, addon, lastAddonCheck } = overview;
+  const gameFound = !!wow.root && !wow.problem;
   const inGame = overview.watching || wow.gameRunning;
-  const mood: LanternMood = busy === "play" ? "busy" : inGame ? "ingame" : cold ? "cold" : "lit";
   const waiting = overview.launchState === "waiting" || overview.launchState === "starting";
-  const label = busy === "play" || overview.launchState === "starting" ? "Starting the game" : inGame ? "In game" : waiting ? "Waiting for the game" : overview.launchProblem ? "Try again" : "Play";
-  const hint = cold
-    ? "Choose your World of Warcraft folder in Settings."
-    : !overview.addon.installed && !inGame
-      ? "The Emberlight addon is not installed in this game version."
-      : null;
+  const closeFirst = inGame || waiting;
+  const playLabel = busy === "play" || overview.launchState === "starting" ? "Starting the game" : inGame ? "In game" : waiting ? "Waiting for the game" : overview.launchProblem ? "Try again" : "Play";
+  const playNote = overview.launchProblem && !busy
+    ? overview.launchProblem
+    : !gameFound
+      ? "Choose your World of Warcraft folder first."
+      : updatingLauncher
+        ? "Play waits until the update is done."
+        : inGame
+          ? "The Companion syncs as soon as the game closes."
+          : "Your guild data syncs by itself when the game closes.";
+  // The next guild event takes the place of the plain line under Play when nothing else needs saying.
+  const showNext = !!nextEvent && !(overview.launchProblem && !busy) && gameFound && !updatingLauncher && !inGame;
+  const play = () => (!gameFound ? setView("settings") : inGame || busy || waiting ? undefined : act("play", api.play));
 
-  const road: RoadState = !signedIn ? "dark" : busy === "sync" || busy === "play" ? "syncing" : lastSync?.error ? "error" : lastSync ? "synced" : "idle";
+  // Guild sync, in words.
+  const syncTone = !signedIn ? "idle" : busy === "sync" || busy === "play" ? "busy" : lastSync?.error ? "bad" : inGame ? "idle" : lastSync ? "ok" : "idle";
   const syncLine = busy === "addon"
     ? "Checking the addon"
     : busy === "sync" || busy === "play"
@@ -342,185 +323,145 @@ export function App() {
         ? "Not signed in"
         : lastSync?.error
           ? "Could not sync"
-          : lastSync
-            ? `Synced at ${syncedAt(lastSync.at)}`
-            : "Not synced yet";
+          : inGame
+            ? "Waiting for you to log out"
+            : lastSync
+              ? `Synced ${syncedWhen(lastSync.at, now)}`
+              : "Not synced yet";
   const recovery = syncRecovery(lastSync);
-  const note = !busy && signedIn && !lastSync?.error ? lastSync?.note ?? (lastSync?.rejected.length ? `${lastSync.rejected.length} update${lastSync.rejected.length === 1 ? " was" : "s were"} not accepted.` : null) : null;
-  const planned = events.filter((n) => !n.cancelled).length;
-  // A mark on Characters only when something needs a look: a refusal, or a request still waiting.
-  const characterMark = characters?.mine.some((c) => c.status === "refused")
-    ? "refused"
-    : characters?.mine.some((c) => c.status === "pending")
-      ? "pending"
-      : null;
+  const failed = !!(lastSync?.error || lastSync?.rejected.length);
+  const syncNote = !signedIn
+    ? "Sign in so your guild data can sync."
+    : busy
+      ? null
+      : inGame
+        ? "Nothing is sent while you play."
+        : syncShort(lastSync);
+  const extraNote = !busy && signedIn && !lastSync?.error ? lastSync?.note ?? (lastSync?.rejected.length ? `${lastSync.rejected.length} update${lastSync.rejected.length === 1 ? " was" : "s were"} not accepted.` : null) : null;
+  const syncAction = !signedIn ? null : failed
+    ? { label: recovery === "signin" ? "Sign in again" : recovery === "characters" ? "Check characters" : "Try again", run: () => recovery === "signin" ? signInAndSync() : recovery === "characters" ? openInBrowser(charactersUrl()) : act("sync", api.syncNow) }
+    : inGame ? null : { label: "Sync now", run: () => act("sync", api.syncNow) };
 
-  const play = () => (cold ? openSettings() : inGame || busy || waiting ? undefined : act("play", api.play));
-  const openNews = (id: string | null) => {
-    setNewsId(id);
-    setPage("news");
-  };
+  // Needs your attention: only what stops the sync or the addon from working.
+  const attention: Attention[] = [];
+  if (!signedIn) attention.push(signingIn
+    ? { key: "signin", tone: "bad", title: "Signing in with Discord", note: "Finish signing in in your browser, then come back here.", action: { label: "Cancel", run: () => api.cancelSignIn() } }
+    : { key: "signin", tone: "bad", title: "You are not signed in", note: "Sign in with the Discord account you have in the Emberlight server.", action: { label: "Sign in", run: signIn, disabled: signingOut.current || !settings.server } });
+  if (signedIn && (unreachable(lastSync?.error) || unreachable(charactersProblem))) attention.push({ key: "offline", tone: "bad", title: "Can’t reach the Emberlight website", note: "Check your internet. Nothing is lost.", // Try again sits on the Guild sync line when the sync failed; otherwise it reads the characters again.
+    action: lastSync?.error ? undefined : { label: "Try again", run: () => guild.refresh(true) } });
+  if (!gameFound) attention.push({ key: "folder", tone: "bad", title: "World of Warcraft was not found", note: wow.problem ?? "Choose the game folder in Settings.", action: { label: "Choose", run: () => setView("settings") } });
+  else if (!addon.installed) attention.push({ key: "addon", tone: "bad", title: "The Emberlight addon is not installed", note: closeFirst ? "Close World of Warcraft first." : "The Companion puts it in the game's AddOns folder.", action: { label: busy === "addon" ? "Installing" : "Install", run: installAddon, disabled: !!busy || closeFirst } });
+  const turnedOff = (wow.addonOff ?? []).map(characterName);
+  if (gameFound && addon.installed && turnedOff.length) attention.push({ key: "addonoff", tone: "bad", title: `Addon turned off for ${nameList(turnedOff)}`, note: "Turn it on under AddOns at character select." });
+  const copies = wow.addonCopies ?? [];
+  if (gameFound && copies.length) attention.push({ key: "copies", tone: "warn", title: copies.length === 1 ? `Extra addon copy: ${copies[0]}` : `${copies.length} extra copies of the addon`, note: "The game ignores it. Delete it to avoid mix-ups.", action: { label: "Show folder", run: () => api.openAddonsFolder().catch(e => setProblem(message(e))) } });
+  if (signedIn && gameFound && addon.installed && !turnedOff.length && lastSync && !lastSync.error && lastSync.addonFiles === 0) attention.push({ key: "nodata", tone: "warn", title: "The addon has not saved anything yet", note: "Check that it is turned on in game, and that Settings shows WoW: Forever." });
+  if (signedIn && characters) {
+    for (const c of characters.mine.filter(c => c.status === "refused")) attention.push({ key: `refused-${c.id}`, tone: "bad", title: `${c.name} was not approved`, note: c.reason ?? "An officer did not approve this link.", action: { label: "Fix", run: () => openInBrowser(charactersUrl()), external: true } });
+    for (const f of characters.found) attention.push({ key: `found-${f.name}-${f.realm}`, tone: "bad", title: `${f.name} is not linked`, note: `Nothing ${f.name} does in game reaches the guild.`, action: { label: "Link", run: () => openInBrowser(charactersUrl(f.name)), external: true } });
+    for (const c of characters.mine.filter(c => c.status === "pending")) attention.push({ key: `pending-${c.id}`, tone: "warn", title: `${c.name} waits for an officer`, note: "Linked on the portal, not checked yet." });
+    if (!characters.mine.length && !characters.found.length) attention.push({ key: "none", tone: "warn", title: "No character linked yet", note: "Link the character you play, so it reaches the guild.", action: { label: "Link", run: () => openInBrowser(charactersUrl()), external: true } });
+  }
+  // Three at most (two and "And N more" when there are more), so Guild sync and the versions always
+  // stay in view; the rest waits its turn.
+  const shown = attention.length > 3 ? attention.slice(0, 2) : attention;
+
+  // Versions.
+  const latestAddon = lastAddonCheck?.latest ?? null;
+  const addonNew = !!addon.installed && !!latestAddon && isNewer(latestAddon, addon.installed);
+  const percent = launchProgress?.total ? Math.min(100, Math.floor((launchProgress.downloaded ?? 0) / launchProgress.total * 100)) : null;
 
   return (
-    <div className={`frame${!foreground || inGame ? " is-resting" : ""}`}>
-      <header className="titlebar" data-tauri-drag-region>
-        <img className="titlebar-crest" src={crest} alt="" data-tauri-drag-region />
-        <span className="titlebar-name" data-tauri-drag-region>
-          Emberlight <span className="titlebar-sub" data-tauri-drag-region>Companion</span>
-        </span>
-        <span className="titlebar-space" data-tauri-drag-region />
-        <time className="server-clock" data-tauri-drag-region title="Guild server time, Europe/Paris">{fmtTime.format(now * 1000)} <span data-tauri-drag-region>server time</span></time>
-        {!guide && (
-          <div className="titlebar-account">
-            {signedIn ? (
-              <>
-                <span className="titlebar-member">{settings.memberName ?? "Signed in"}</span>
-                <button className="titlebar-button" onClick={() => titleSignOut().catch(e => setProblem(message(e)))}>
-                  Sign out
-                </button>
-              </>
-            ) : signingIn ? (
-              <button className="titlebar-button" onClick={() => api.cancelSignIn()}>
-                Cancel sign-in
-              </button>
-            ) : (
-              <button className="titlebar-button is-primary" disabled={signingOut.current || !settings.server} onClick={titleSignIn}>
-                Sign in with Discord
-              </button>
-            )}
-          </div>
-        )}
-        <WindowButtons />
-      </header>
+    <div className="frame">
+      <TitleBar onSettings={() => setView("settings")} />
+      <main className="page">
+        <p className="who">
+          {signedIn ? <>Signed in as <b>{settings.memberName ?? "a guild member"}</b></> : "Not signed in"}
+          {gameFound && <> · WoW: Forever</>}
+        </p>
 
-      {guide ? (
-        <Welcome overview={overview} onUpdate={applyOverview} characters={characters} onDone={() => setGuide(false)} />
-      ) : (
-        <>
-      <aside className="side">
-        <Scene road={road} />
-        <div className="side-pages"><nav className="rail-nav" aria-label="Pages">
-          {PAGES.map(([id, name]) => (
-            <button key={id} className={`rail-nav-item${page === id ? " is-current" : ""}`} aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path d={ICONS[id]} />
-              </svg>
-              <span>{name}</span>
-              {id === "news" && news.items?.some(isUnread) && <span className="rail-dot" role="img" aria-label="Unread announcements" />}
-              {id === "events" && planned > 0 && <span className="tab-count">{planned}</span>}
-              {id === "characters" && characterMark && (
-                <span className={`rail-dot${characterMark === "refused" ? " is-problem" : ""}`} role="img" aria-label={characterMark === "refused" ? "A request was not approved" : "Waiting for an officer"} title={characterMark === "refused" ? "A request was not approved" : "Waiting for an officer"} />
-              )}
-            </button>
-          ))}
-          <button className={`rail-nav-item${page === "settings" ? " is-current" : ""}`} aria-current={page === "settings" ? "page" : undefined} onClick={() => setPage("settings")}>
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d={ICONS.settings} />
-            </svg>
-            <span>Settings</span>
-          </button>
-        </nav>
-        <StatusCard
-          overview={overview}
-          busy={!!busy}
-          onInstall={installAddon}
-          onSettings={openSettings}
-          launcherUpdate={launcherUpdate}
-          launcherChecked={launcherChecked}
-          updatingLauncher={updatingLauncher}
-          updateProgress={launchProgress}
-          onUpdateLauncher={installLauncher}
-        />
-        </div><div className="hearth">
-          <Lantern mood={mood} label={label} hint={hint} onPress={play} disabled={!!busy || !!inGame || waiting} active={foreground && !inGame} />
-          <div className={`status status-${road}`}>
-            <p className="status-caption">Guild sync</p>
-            <p role="status" className={`status-sync${lastSync?.error && !busy && signedIn ? " is-problem" : ""}`}>{syncLine}</p>
-            {signedIn && lastSync?.error && !busy && <details className="status-details"><summary>Error details</summary><p tabIndex={0}>{lastSync.error}</p></details>}
-            {signedIn && !!lastSync?.rejected.length && !busy && <details className="status-details"><summary>Updates needing attention</summary>{lastSync.rejected.map((reason, index) => <p key={index} tabIndex={0}>{reason}</p>)}</details>}
-            {!busy && signedIn && <p className="status-note">{syncSummary(lastSync)}</p>}
-            {overview.launchProblem && !busy && <p className="status-note is-problem" role="alert">{overview.launchProblem}</p>}
-            {note && <p role="status" className="status-note">{note}</p>}
-            {addonNote && !busy && <p role="status" className="status-note">{addonNote}</p>}
-            {problem && <details className="status-details is-problem" open><summary>Action failed</summary><p role="alert" tabIndex={0}>{problem}</p></details>}
-            {signedIn && (
-              <p className="status-actions">
-                <button className="link" disabled={!!busy} onClick={() => lastSync?.error || lastSync?.rejected.length ? recovery === "signin" ? signInAndSync() : recovery === "characters" ? setPage("characters") : act("sync", api.syncNow) : act("sync", api.syncNow)}>
-                  {lastSync?.error || lastSync?.rejected.length ? recovery === "signin" ? "Sign in again" : recovery === "characters" ? "Check your characters" : "Try again" : "Sync now"}
-                </button>
-              </p>
-            )}
-            {!signedIn && <button className="link" disabled={signingOut.current || signingIn || !settings.server} onClick={titleSignIn}>{signingIn ? "Signing in…" : "Sign in with Discord"}</button>}
-          </div>
-        </div>
-      </aside>
+        <button className={`play${inGame || waiting || busy === "play" ? " is-quiet" : ""}`} disabled={!!busy || inGame || waiting || updatingLauncher} onClick={play} aria-busy={busy === "play" || waiting}>
+          {inGame && <img src={flame} alt="" />}
+          <span>{playLabel}</span>
+        </button>
+        {showNext && nextEvent
+          ? <p className="under"><button className="link next-event" title={`${nextEvent.title}, ${eventWhen(nextEvent.start)}`} onClick={() => openInBrowser(eventUrl(nextEvent))}><span>Next: <b>{nextEvent.title}</b> · {eventWhen(nextEvent.start)}</span><External /></button></p>
+          : <p className={`under${overview.launchProblem && !busy ? " is-problem" : ""}`} role={overview.launchProblem ? "alert" : undefined}>{playNote}</p>}
 
-      <main className="hall">
-        <div className="topbar">
-          <div><h1>
-            {PAGE_NAME[page]}
-            {page === "events" && planned > 0 && <span className="tab-count">{planned}</span>}
-          </h1>
-          <p className="page-description">{PAGE_DESCRIPTION[page]}</p></div>
-        </div>
-        <div className="hall-page" key={page}>
-          {page === "home" && (needsSetup ? (
-            <div className="home">
-              <div className="section-head">
-                <h2>Setup is not finished</h2>
+        {shown.length > 0 && (
+          <section className="attention" aria-label="Needs your attention">
+            <h2>Needs your attention</h2>
+            {shown.map(item => (
+              <div key={item.key} className="row">
+                <span className={`dot is-${item.tone}`} aria-hidden="true" />
+                <div className="row-text">{item.title}{item.note && <small>{item.note}</small>}</div>
+                {item.action && <button className="btn" disabled={item.action.disabled} onClick={item.action.run}>{item.action.label}{item.action.external && <External />}</button>}
               </div>
-              <p className="set-intro">
-                {cold ? "The game folder is not set." : !overview.addon.installed ? "The Emberlight addon is not installed." : "You are not signed in."} The guide
-                takes you through what is left.
-              </p>
-              <button className="btn" disabled={signingOut.current} onClick={() => setGuide(true)}>
-                Continue setup
-              </button>
+            ))}
+            {attention.length > shown.length && <p className="more">And {attention.length - shown.length} more after these.</p>}
+          </section>
+        )}
+
+        <section className="block" aria-label="Guild sync">
+          <h2>Guild sync</h2>
+          <div className="row">
+            <span className={`dot is-${syncTone}`} aria-hidden="true" />
+            <div className="row-text">
+              <span role="status" className="sync-line">{syncLine}</span>
+              {syncNote && <small>{syncNote}</small>}
             </div>
-          ) : (
-            <Home
-              events={events}
-              adventures={adventureList}
-              now={now}
-              signedIn={signedIn}
-              announcements={news.items}
-              newsProblem={news.problem}
-              onRead={setSelectedEvent}
-              onNews={openNews}
-              isUnread={isUnread}
-              onEvents={(which) => {
-                setEventsView(which);
-                setPage("events");
-              }}
-            />
-          ))}
-          {page === "events" && (
-            <Agenda
-              view={eventsView}
-              onView={setEventsView}
-              events={eventsView === "guild" ? events : adventureList}
-              now={now}
-              signedIn={signedIn}
-              onRead={setSelectedEvent}
-            />
+            {syncAction && <button className="btn" disabled={!!busy || signingIn} onClick={syncAction.run}>{syncAction.label}</button>}
+          </div>
+          {signedIn && lastSync?.error && !busy && <details className="details"><summary>Error details</summary><p tabIndex={0}>{lastSync.error}</p></details>}
+          {signedIn && !!lastSync?.rejected.length && !busy && <details className="details"><summary>Updates needing attention</summary>{lastSync.rejected.map((reason, index) => <p key={index} tabIndex={0}>{reason}</p>)}</details>}
+          {extraNote && <p className="note" role="status">{extraNote}</p>}
+          {addonNote && !busy && <p className="note" role="status">{addonNote}</p>}
+          {problem && <details className="details is-problem" open><summary>That did not work</summary><p role="alert" tabIndex={0}>{problem}</p></details>}
+        </section>
+
+        <section className="block" aria-label="Versions">
+          <h2>Versions</h2>
+          <div className="row">
+            <div className="row-text">Emberlight addon
+              {gameFound && addon.installed && (addonNew || lastAddonCheck?.error || lastAddonCheck?.kind === "unpublished") && (
+                <small className={lastAddonCheck?.error && !addonNew ? "is-problem" : undefined} title={lastAddonCheck?.message}>
+                  {addonNew ? (closeFirst ? "Close the game to update" : settings.autoUpdateAddon ? "Installs by itself when the game is closed" : "A new version is ready") : lastAddonCheck?.error ? "Could not check for updates" : "No guild release yet"}
+                </small>
+              )}
+            </div>
+            {!gameFound || !addon.installed ? <span className="faint">Not installed</span> : (
+              <span className="version">
+                <b>{addon.installed}</b>
+                {addonNew ? <><span className="arrow">→</span><b>{latestAddon}</b></> : lastAddonCheck && !lastAddonCheck.error && <span className="tick" aria-label="Up to date">✓</span>}
+              </span>
+            )}
+            {addonNew && <button className="btn" disabled={!!busy || closeFirst} onClick={installAddon}>{busy === "addon" ? "Updating" : "Update"}</button>}
+          </div>
+          <div className="row">
+            <div className="row-text">Companion
+              {launcherUpdate && !updatingLauncher && <small>{closeFirst ? "Close the game to update" : "A new version is ready"}</small>}
+              {!launcherUpdate && !launcherChecked && <small>Not checked yet</small>}
+            </div>
+            <span className="version">
+              <b>{overview.launcherVersion}</b>
+              {launcherUpdate ? <><span className="arrow">→</span><b>{launcherUpdate.version}</b></> : launcherChecked && <span className="tick" aria-label="Up to date">✓</span>}
+            </span>
+            {launcherUpdate && !updatingLauncher && <button className="btn is-gold" disabled={!!busy || closeFirst} onClick={installLauncher}>Update</button>}
+          </div>
+          {updatingLauncher && (
+            <div className="progress" role="status">
+              <div className="progress-line"><span>{launchProgress?.stage === "installing" ? "Installing" : "Downloading"} <b>{launcherUpdate?.version}</b></span>{percent !== null && launchProgress?.stage !== "installing" && <span>{percent}%</span>}</div>
+              <div className="bar"><i style={{ width: `${launchProgress?.stage === "installing" ? 100 : percent ?? 8}%` }} /></div>
+              <small>The Companion closes for a few seconds and opens again by itself. Nothing to click.</small>
+            </div>
           )}
-          {page === "characters" && <Characters characters={characters} signedIn={signedIn} problem={charactersProblem} onRetry={() => guild.refresh(true)} />}
-          {page === "news" && <NewsReader items={news.items} signedIn={signedIn} problem={news.problem} selected={newsId} onOpen={setNewsId} isUnread={isUnread} onViewed={markRead} />}
-          {page === "settings" && (
-            <Settings
-              overview={overview}
-              onUpdate={applyOverview}
-              launcherUpdate={launcherUpdate}
-              onLauncherUpdate={launcherResult}
-              onSignOut={titleSignOut}
-              updateProgress={launchProgress}
-            />
-          )}
-        </div>
+        </section>
       </main>
-      {selectedEvent && <EventDetails key={`${selectedEvent.scope}/${selectedEvent.id}`} event={selectedEvent} characters={characters} onClose={() => setSelectedEvent(null)} onAnswered={() => guild.refresh(true)} />}
-        </>
-      )}
+      <footer className="foot">
+        <button className="link" onClick={() => openInBrowser(PORTAL)}>Member portal <External /></button>
+        <span className="titlebar-space" />
+        <button className="link" onClick={() => setView("settings")}>Settings</button>
+      </footer>
     </div>
   );
 }

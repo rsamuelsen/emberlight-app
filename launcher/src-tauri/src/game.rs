@@ -30,7 +30,15 @@ pub struct WowStatus {
     pub game_running: bool,
     /// The game programs still running, so the member can see what to close.
     pub running: Vec<String>,
+    /// "Name-Realm" of characters played in the last two weeks with the addon (or Emberlight_Data)
+    /// turned off at character select (Companion 1.0.0).
+    pub addon_off: Vec<String>,
+    /// Folders in AddOns that look like a second, unused copy of the addon (Companion 1.0.0).
+    pub addon_copies: Vec<String>,
 }
+
+/// How far back a character's addon list counts for "the addon is turned off".
+const ADDON_OFF_RECENT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 pub fn root(settings: &Settings) -> Result<PathBuf, String> {
     paths::find_root(settings.wow_root.as_deref().map(Path::new)).map_err(|e| e.to_string())
@@ -99,21 +107,23 @@ pub fn status(settings: &Settings) -> WowStatus {
     let root = match root {
         Ok(r) => r,
         Err(problem) => {
-            return WowStatus { root: None, problem: Some(problem), flavors: vec![], forever: vec![], emberlight: None, version: None, accounts: vec![], game_running, running };
+            return WowStatus { root: None, problem: Some(problem), flavors: vec![], forever: vec![], emberlight: None, version: None, accounts: vec![], game_running, running, addon_off: vec![], addon_copies: vec![] };
         }
     };
     let flavors = paths::flavors(&root);
     let forever = flavors.iter().filter(|f| !is_retired(Some(&root), f) && paths::is_forever(&root.join(f.as_str()))).cloned().collect();
-    let (emberlight, accounts, problem) = match paths::flavor_dir(&root, &settings.flavor) {
+    let (emberlight, accounts, problem, addon_off, addon_copies) = match paths::flavor_dir(&root, &settings.flavor) {
         Ok(dir) => (
             datafile::read_interface(&paths::addons_dir(&dir)).ok(),
             paths::saved_variables(&dir).into_iter().map(|a| a.account).collect(),
             None,
+            paths::addons_turned_off(&dir, &["Emberlight", datafile::ADDON_DIR], ADDON_OFF_RECENT),
+            paths::stray_addon_copies(&paths::addons_dir(&dir)),
         ),
-        Err(e) => (None, vec![], Some(e.to_string())),
+        Err(e) => (None, vec![], Some(e.to_string()), vec![], vec![]),
     };
     let version = paths::game_product(&root.join(&settings.flavor)).and_then(|product| paths::game_version(&root, &product));
-    WowStatus { root: Some(root.display().to_string()), problem, flavors, forever, emberlight, version, accounts, game_running, running }
+    WowStatus { root: Some(root.display().to_string()), problem, flavors, forever, emberlight, version, accounts, game_running, running, addon_off, addon_copies }
 }
 
 /// "Name-Realm" of every character played in this game folder: those the game has made a folder

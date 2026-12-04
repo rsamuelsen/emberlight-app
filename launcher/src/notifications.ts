@@ -1,5 +1,5 @@
 import { api, type GuildEvent, inTauri } from "./api";
-import { serverWhen } from "./events";
+import { serverWhen } from "./time";
 
 export interface NotificationSettings { newEvents: boolean; myReminders: boolean; reminderMinutes: 15 | 60; }
 export function notificationSettings(): NotificationSettings {

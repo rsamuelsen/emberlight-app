@@ -33,10 +33,6 @@ export interface Notice {
 /** One answer of the member's own: which character gave it, and "I will join" or "Unable to attend". */
 export interface OwnReply { response: string; characterId?: number | null }
 
-/** The only two answers the server knows. There is no "Maybe". */
-export const ANSWER_JOIN = "I will join";
-export const ANSWER_DECLINE = "Unable to attend";
-
 export interface Settings {
   wowRoot: string | null;
   flavor: string;
@@ -61,6 +57,10 @@ export interface WowStatus {
   gameRunning: boolean;
   /** The game programs still running. */
   running: string[];
+  /** "Name-Realm" of characters played lately with the addon turned off at character select (1.0.0). */
+  addonOff?: string[];
+  /** Folders in AddOns that look like an unused second copy of the addon (1.0.0). */
+  addonCopies?: string[];
 }
 
 export interface SyncReport {
@@ -124,15 +124,6 @@ export interface Claim {
   main?: boolean;
 }
 
-export interface Announcement {
-  id: string;
-  author: string;
-  content: string;
-  createdAt: number;
-  editedAt: number;
-  url: string;
-}
-
 /** An event from the server (`GET /v1/events`): official, or a member's adventure. */
 export interface GuildEvent {
   scope: string;
@@ -157,33 +148,6 @@ export interface GuildEvent {
   expect?: string;
 }
 
-const KIND_CATEGORY: Record<GuildEvent["kind"], number> = { expedition: 1, help: 2, rp: 3, official: 4 };
-
-/** Shown with the same rows as the events read from the game's synced file. */
-export const eventAsNotice = (e: GuildEvent): Notice => ({
-  scope: e.scope,
-  id: e.id,
-  owner: "",
-  author: e.author,
-  revision: 0,
-  created: 0,
-  expires: e.expires,
-  start: e.start,
-  category: KIND_CATEGORY[e.kind] ?? 0,
-  cancelled: false,
-  title: e.title,
-  location: e.location ?? "",
-  body: e.body,
-  ownReplies: e.ownReplies,
-  authorCharacterId: e.authorCharacterId,
-  canReply: e.canReply,
-  authorName: e.authorName,
-  story: e.kind === "official" && e.story === true,
-  groupSize: e.groupSize ?? null,
-  expect: e.expect ?? "",
-  joining: e.answers?.joining,
-});
-
 export interface CharactersView {
   realm: string;
   realms: string[];
@@ -197,6 +161,12 @@ export const inTauri = "__TAURI_INTERNALS__" in window;
 export const DEFAULT_SERVER = "https://emberlightrp.com";
 /** The guild website, on the same address as its server. */
 export const WEBSITE = DEFAULT_SERVER;
+/** The member portal, where events, characters and everything else are read and answered. */
+export const PORTAL = `${WEBSITE}/portal`;
+/** My characters on the portal. With a name the Companion found in the game's files, the portal fills it in. */
+/** One event on the member portal, as the website links it. */
+export const eventUrl = (event: { scope: string; id: string }) => `${PORTAL}/events?event=${encodeURIComponent(event.scope)}/${encodeURIComponent(event.id)}`;
+export const charactersUrl = (name?: string) => `${PORTAL}/characters${name ? `?name=${encodeURIComponent(name)}` : ""}`;
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!inTauri && import.meta.env.DEV) {
@@ -210,7 +180,8 @@ export const api = {
   notify: (title: string, body: string) => call<void>("notify", { title, body }),
   desktopSettings: () => call<boolean>("desktop_settings"),
   setAutostart: (on: boolean) => call<boolean>("set_autostart", { on }),
-  updateTray: (nextEvent: string | null) => call<void>("update_tray", { nextEvent }),
+  updateTray: (nextEvent: string | null, alert: boolean) => call<void>("update_tray", { nextEvent, alert }),
+  openAddonsFolder: () => call<void>("open_addons_folder"),
   overview: () => call<Overview>("overview"),
   saveSettings: (wowRoot: string | null, flavor: string, server: string) => call<Overview>("save_settings", { wowRoot, flavor, server }),
   signIn: (token: string) => call<Overview>("sign_in", { token }),
@@ -219,11 +190,8 @@ export const api = {
   signOut: () => call<Overview>("sign_out"),
   refreshAccount: () => call<Overview>("refresh_account"),
   characters: () => call<CharactersView>("characters"),
-  announcements: () => call<Announcement[]>("announcements"),
-  /** Marks announcements as read in the settings file; returns every mark saved for the account. */
-  rememberReadMarks: (account: string, marks: Record<string, number>) => call<Record<string, number>>("remember_read_marks", { account, marks }),
+  /** Official events, for the reminders and the tray's "next event" only (no events page since 1.0.0). */
   guildEvents: (kind: "official" | "member") => call<GuildEvent[]>("guild_events", { kind }),
-  answerEvent: (scope: string, id: string, characterId: number, response: string) => call<OwnReply>("answer_event", { scope, id, characterId, response }),
   openLink: (url: string) => call<void>("open_link", { url }),
   syncNow: () => call<Overview>("sync_now"),
   updateAddon: () => call<Overview>("update_addon"),
@@ -242,14 +210,6 @@ export function openInBrowser(url: string) {
   if (inTauri) api.openLink(url).catch(() => undefined);
   else window.open(url, "_blank", "noopener");
 }
-
-// The words the addon shows (Emberlight/Core/Bootstrap.lua); only the number travels. Since
-// 19 November 2026 there are three kinds of event: a Story Event and a Guild Gathering (both
-// official, category 4) and an Adventure (what members post; 1 to 3 were Journey, Call for aid and
-// Gathering, and all are Adventures now).
-export const CATEGORIES = ["", "Adventure", "Adventure", "Adventure", "Guild Gathering"];
-/** What an event is called: "Story Event", "Guild Gathering" or "Adventure". */
-export const kindName = (n: Pick<Notice, "category" | "story">) => n.category === 4 ? (n.story ? "Story Event" : "Guild Gathering") : "Adventure";
 
 export const FLAVOR_NAMES: Record<string, string> = {
   _retail_: "Retail",

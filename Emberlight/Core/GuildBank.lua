@@ -332,6 +332,30 @@ function B.OrderLines(needs)
     return out
 end
 
+-- "You carry ... the guild needs" (the Quartermaster phase 3, addon 1.0.7): items in this
+-- character's bags that the wanted list asks for (open supply contracts come first in it, sent by the
+-- website as wanted rows). Only reading the bags; nothing is moved. GetItemCount counts the bags
+-- (not the bank) and takes a name when the officer typed only a name.
+function B.Carried(w)
+    if not GetItemCount then return 0 end
+    local ok, n = pcall(GetItemCount, w.id or w.name)
+    return ok and tonumber(n) or 0
+end
+function B.CarryLines(bank)
+    local out, seen = {}, {}
+    for _, w in ipairs(bank and bank.wanted or {}) do
+        local key = w.id or (w.name or ""):lower()
+        local need = (tonumber(w.target) or 0) - (tonumber(w.have) or 0)
+        if not seen[key] and need > 0 then
+            seen[key] = true
+            local n = B.Carried(w)
+            if n > 0 then out[#out + 1] = { id = w.id, name = w.name, carry = n, need = need } end
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
+end
+
 -- The game's guild bank buttons: 7 columns of 14 slots (GuildBankColumn1Button1 is slot 1).
 local function slotButton(slot)
     local column, index = math.floor((slot - 1) / 14) + 1, (slot - 1) % 14 + 1
@@ -362,6 +386,18 @@ function B.ShowOrders()
     local needs = E.Professions and E.Professions.OrderNeeds and E.Professions.OrderNeeds() or {}
     local lines = B.OrderLines(needs)
     pcall(B.Highlight, needs)
+    -- Phase 3: what this character carries that the guild is gathering, once per visit in chat too.
+    local ok, carry = pcall(B.CarryLines, B.Website())
+    if ok and #carry > 0 then
+        lines[#lines + 1] = "The guild is gathering, you carry:"
+        for _, c in ipairs(carry) do lines[#lines + 1] = "  " .. c.carry .. " x " .. c.name .. " (" .. c.need .. " still wanted)" end
+        if not B.carryTold and DEFAULT_CHAT_FRAME then
+            B.carryTold = true
+            local words = {}
+            for _, c in ipairs(carry) do words[#words + 1] = c.carry .. " " .. c.name end
+            DEFAULT_CHAT_FRAME:AddMessage("Emberlight: you carry " .. table.concat(words, ", ") .. " that the guild is gathering. Putting it in the guild bank is up to you; the website counts it once the bank log shows it.")
+        end
+    end
     if #lines == 0 then if B.ordersFrame then B.ordersFrame:Hide() end; return end
     local parent = _G.GuildBankFrame
     if not parent or not CreateFrame then return end
@@ -373,7 +409,7 @@ function B.ShowOrders()
         if f.SetBackdrop then f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 } }); f:SetBackdropColor(0, 0, 0, .85) end
         f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         f.title:SetPoint("TOPLEFT", 10, -10)
-        f.title:SetText("Emberlight: for your orders")
+        f.title:SetText("Emberlight")
         f.body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         f.body:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -6)
         f.body:SetWidth(200)
@@ -444,7 +480,7 @@ function B.Start()
     end
     local function opened()
         if B.open then return end
-        B.open, told = true, false
+        B.open, told, B.carryTold = true, false, false
         arrived, texts, queue, waiting = {}, {}, {}, nil
         pcall(B.ShowOrders)
         if not B.Enabled() or not QueryGuildBankLog then return end

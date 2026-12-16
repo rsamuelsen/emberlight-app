@@ -405,7 +405,6 @@ function U.Create()
     U.CreatePlanButtons()
     U.CreateWriter()
     U.CreateSettings()
-    U.CreateSupplies()
     U.CreateRoster()
     U.CreateCrafting()
     f:SetScript("OnShow", function()
@@ -503,7 +502,6 @@ function U.Refresh()
     U.reader:SetShown(inSchedule)
     U.writer:SetShown(writing)
     U.settings:SetShown(U.tab == "Settings")
-    U.supplies:Hide()
     U.rosterPage:SetShown(U.tab == "Roster")
     U.craftPage:SetShown(U.tab == "Crafting")
     if U.craftPage:IsShown() then U.RefreshCrafting() end
@@ -1560,150 +1558,4 @@ function U.CheckReminders()
                 .. (place ~= "" and (", " .. place) or "") .. ".", .91, .78, .46)
         end
     end
-end
-
--- Supplies is not shown since 0.6.2 (owner's decision, 2 October 2026): it waits until a guild
--- bank can be tested on WoW: Forever. The page below is kept as it was, never shown, and still
--- uses the old layout; the engine in Core/Sync.lua still accepts supply records from older versions.
-local function contributionText(project)
-    local rows = {}
-    for actor, c in pairs(E.Sync.Contributions(project)) do
-        rows[#rows + 1] = string.format("%s: pledged %d, delivered %d, confirmed %d",
-            clean(c.name, 100), c.pledged or 0, c.delivered or 0, c.confirmed or 0)
-    end
-    table.sort(rows)
-    return #rows > 0 and ("\n\nContributions\n" .. table.concat(rows, "\n")) or "\n\nNo pledges yet."
-end
-
-function U.CreateSupplies()
-    local page = CreateFrame("Frame", nil, U.frame)
-    page:SetAllPoints(U.frame); U.supplies = page
-    U.newSupplyButton = at(U.Button(page, "New supply request", 225, function() U.OpenSupplyModal() end), 25, -120)
-    local list = U.Scroll(page, 306, 405)
-    list:SetPoint("TOPLEFT", 25, -179)
-    local child = CreateFrame("Frame", nil, list)
-    child:SetSize(278, 405); list:SetScrollChild(child)
-    U.supplyList, U.supplyListChild, U.supplyRows = list, child, {}
-    U.supplyEmpty = at(U.Text(child, "", 14, U.colors.muted, 260), 5, -10)
-    local paper = U.Paper(page, 585, 441)
-    paper:SetPoint("TOPLEFT", 350, -149); U.supplyPaper = paper
-    U.supplyTitle = at(U.FitText(U.Text(paper, "", 22, U.ink), 521, 48, true), 32, -24)
-    U.supplyMeta = at(U.FitText(U.Text(paper, "", 12, U.paperMuted), 521, 40, true), 32, -76)
-    U.supplyTotals = at(U.FitText(U.Text(paper, "", 12, U.paperMuted), 521, 20, false), 32, -118)
-    U.supplyBody = U.ScrollText(paper, 521, 100, U.ink)
-    U.supplyBody:SetPoint("TOPLEFT", 32, -146)
-    U.supplyState = at(U.FitText(U.Text(paper, "", 12, U.paperMuted), 521, 16, false), 32, -250)
-    U.pledgeField = U.Field(paper, "Your pledge", 32, -274, 150, 36, 7)
-    U.deliveredField = U.Field(paper, "Your delivered", 192, -274, 150, 36, 7)
-    U.pledgeButton = at(U.Button(paper, "Save pledge", 165, function()
-        if not U.selectedSupply then return end
-        local ok, problem = E.Sync.Pledge(U.selectedSupply, U.pledgeField:GetText(), U.deliveredField:GetText())
-        if ok then U.RefreshSupplies(); U.Status("Pledge queued.") else U.Status(problem or "Could not queue the pledge.") end
-    end), 352, -294)
-    U.closeSupplyButton = at(U.Button(paper, "Close request", 145, function()
-        if U.selectedSupply and E.Sync.CloseSupply(U.selectedSupply) then U.RefreshSupplies(); U.Status("Request closed.") else U.Status("Could not close this request.") end
-    end), 32, -336)
-    U.confirmName = U.Field(paper, "Contributor", 189, -336, 130, 32, 100)
-    U.confirmAmount = U.Field(paper, "Confirmed", 329, -336, 90, 32, 7)
-    U.confirmButton = at(U.Button(paper, "Confirm", 124, function()
-        if not U.selectedSupply then return end
-        local ok, problem = E.Sync.Confirm(U.selectedSupply, E.Client.Canonical(U.confirmName:GetText()), U.confirmAmount:GetText())
-        if ok then U.confirmName:SetText(""); U.RefreshSupplies(); U.Status("Confirmation queued.") else U.Status(problem or "Could not confirm receipt.") end
-    end), 429, -356)
-end
-
-function U.RefreshSupplies()
-    for _, row in ipairs(U.supplyRows) do row:Hide() end
-    local list = E.Sync.SupplyList()
-    U.supplyEmpty:SetText(#list == 0 and "No supply requests." or "")
-    U.newSupplyButton:SetShown(officer())
-    local found = false
-    for i, project in ipairs(list) do
-        local row = U.supplyRows[i]
-        if not row then
-            row = U.Button(U.supplyListChild, "", 276, function(self)
-                U.selectedSupply = self.project
-                U.ShowSupply(self.project)
-                U.RefreshSupplies()
-            end)
-            row:SetHeight(94); row.label:Hide()
-            row.title = at(U.Text(row, "", 15, U.colors.text, 250), 12, -10)
-            row.title:SetHeight(36); row.title:SetWordWrap(true); row.title:SetNonSpaceWrap(true)
-            row.item = at(U.Text(row, "", 11, U.colors.gold, 250), 12, -50)
-            U.FitText(row.item, 250, 15, false)
-            row.meta = at(U.Text(row, "", 11, U.colors.muted, 250), 12, -73)
-            U.FitText(row.meta, 250, 14, false)
-            U.supplyRows[i] = row
-        end
-        row.project = project
-        row:SetPoint("TOPLEFT", 0, -(i - 1) * 102)
-        local pledged = E.Sync.Totals(project)
-        row.title:SetText(clean(project.title, 100))
-        row.item:SetText(clean(project.item, 60) .. ": " .. pledged .. " / " .. project.goal)
-        row.meta:SetText(project.cancelled and "Closed" or U.Author(project.author, 55))
-        row:Show()
-        U.SelectButton(row, U.selectedSupply == project)
-        if U.selectedSupply == project then found = true end
-    end
-    U.supplyListChild:SetHeight(math.max(405, #list * 102))
-    U.UpdateScroll(U.supplyList)
-    if not found then U.selectedSupply = nil end
-    U.ShowSupply(U.selectedSupply)
-end
-
-function U.ShowSupply(project)
-    -- A field's visible box is its EditBox's parent surround, not the EditBox itself; hide both.
-    U.pledgeButton:Hide(); U.pledgeField:GetParent():Hide(); U.deliveredField:GetParent():Hide(); U.pledgeField.caption:Hide(); U.deliveredField.caption:Hide()
-    U.closeSupplyButton:Hide(); U.confirmName:GetParent():Hide(); U.confirmAmount:GetParent():Hide(); U.confirmButton:Hide()
-    U.confirmName.caption:Hide(); U.confirmAmount.caption:Hide()
-    if not project then
-        U.supplyTitle:SetText("Supplies")
-        U.supplyMeta:SetText("Select a request to read.")
-        U.supplyTotals:SetText("")
-        U.supplyBody:SetContent("")
-        U.supplyState:SetText("")
-        return
-    end
-    local _, roster, me = E.Sync.Context()
-    local pledged, delivered, confirmed = E.Sync.Totals(project)
-    U.supplyTitle:SetText(clean(project.title, 100))
-    U.supplyMeta:SetText("Material: " .. clean(project.item, 100) .. "\nFrom " .. U.Author(project.author, 70) .. " / " .. clean(project.location, 100))
-    U.supplyTotals:SetText(string.format("Goal %d  /  Pledged %d  /  Delivered %d  /  Confirmed %d", project.goal, pledged, delivered, confirmed))
-    U.supplyBody:SetContent(clean(project.body, 800) .. contributionText(project))
-    U.supplyState:SetText(project.cancelled and "Closed" or "Open")
-    if project.cancelled then return end
-    local mine = E.Sync.Contributions(project)[me]
-    U.pledgeField:SetText(mine and tostring(mine.pledged or 0) or "0"); U.pledgeField:ClearFocus()
-    U.deliveredField:SetText(mine and tostring(mine.delivered or 0) or "0"); U.deliveredField:ClearFocus()
-    U.pledgeButton:Show(); U.pledgeField:GetParent():Show(); U.deliveredField:GetParent():Show(); U.pledgeField.caption:Show(); U.deliveredField.caption:Show()
-    if officer() and project.own then
-        U.closeSupplyButton:Show()
-        U.confirmName:GetParent():Show(); U.confirmAmount:GetParent():Show(); U.confirmButton:Show()
-        U.confirmName.caption:Show(); U.confirmAmount.caption:Show()
-    end
-end
-
-function U.OpenSupplyModal()
-    if not U.supplyModal then
-        local modal = U.Paper(U.frame, 560, 460)
-        modal:SetPoint("CENTER", 0, -25); modal:SetFrameLevel(U.frame:GetFrameLevel() + 30)
-        modal:EnableMouse(true); U.supplyModal = modal
-        at(U.Text(modal, "New supply request", 19, U.ink), 32, -24)
-        U.newSupply = {}
-        U.newSupply.title = U.Field(modal, "Subject", 32, -60, 496, 36, 100)
-        U.newSupply.item = U.Field(modal, "Material", 32, -130, 240, 36, 100)
-        U.newSupply.goal = U.Field(modal, "Quantity needed", 288, -130, 240, 36, 7)
-        U.newSupply.location = U.Field(modal, "Handover instructions", 32, -200, 496, 36, 100)
-        U.newSupply.body = U.Field(modal, "Message", 32, -270, 496, 90, 800, true)
-        at(U.Button(modal, "Post request", 205, function()
-            local draft = { title = U.newSupply.title:GetText(), item = U.newSupply.item:GetText(),
-                goal = U.newSupply.goal:GetText(), location = U.newSupply.location:GetText(), body = U.newSupply.body:GetText() }
-            local project, problem = E.Sync.PostSupply(draft)
-            if not project then U.Status(problem); return end
-            modal:Hide(); U.selectedSupply = project; U.RefreshSupplies(); U.Status("Supply request queued.")
-        end), 32, -397)
-        at(U.Button(modal, "Cancel", 145, function() modal:Hide() end), 254, -397)
-    end
-    for _, field in pairs(U.newSupply) do field:SetText("") end
-    U.supplyModal:Show()
 end

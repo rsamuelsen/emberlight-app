@@ -1,0 +1,73 @@
+name: Release addon
+
+# A light release for an addon-only change. It zips the addon and makes a GitHub release in the
+# same Releases list as the full Companion releases. It does NOT build the Companion and does not
+# touch emberlightrp.com (installed apps get the signed addon from release-addon.mjs instead).
+# Started by hand only: Actions -> Release addon -> Run workflow. Takes under a minute.
+#
+# The release is tagged addon-v<version> and is NOT marked "latest", so the Companion download
+# links (releases/latest/download/Emberlight-Companion-Setup.exe and so on) keep working.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "What changed in the addon"
+        required: true
+      refresh_latest_link:
+        description: "Also replace Emberlight-addon.zip on the newest Companion release, so the website and README addon link gives this version"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-addon
+
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      NOTES: ${{ inputs.notes }}
+      REFRESH: ${{ inputs.refresh_latest_link }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Zip the addon
+        id: zip
+        run: |
+          addon=$(sed -n 's/^## Version: *//p' Emberlight/Emberlight.toc | tr -d '\r')
+          case "$addon" in ''|*[!0-9.]*) echo "Emberlight.toc has no plain Version." >&2; exit 1;; esac
+          if gh release view "addon-v$addon" >/dev/null 2>&1; then
+            echo "Addon $addon is already released. Raise the addon version first." >&2
+            exit 1
+          fi
+          mkdir dist
+          zip -qr dist/Emberlight-addon.zip Emberlight -x '*.DS_Store'
+          cp dist/Emberlight-addon.zip "dist/Emberlight-addon-${addon}.zip"
+          (cd dist && sha256sum Emberlight-addon.zip "Emberlight-addon-${addon}.zip" > SHA256SUMS-addon.txt)
+          cat dist/SHA256SUMS-addon.txt
+          echo "addon=$addon" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/Emberlight-addon*.zip
+      - name: GitHub release (not marked latest)
+        env:
+          ADDON: ${{ steps.zip.outputs.addon }}
+        run: |
+          printf '%s\n\nAddon-only release, version %s. No new Companion in this one.\n\n**Download:** [Emberlight-addon-%s.zip](https://github.com/%s/releases/download/addon-v%s/Emberlight-addon-%s.zip)\n' \
+            "$NOTES" "$ADDON" "$ADDON" "$GITHUB_REPOSITORY" "$ADDON" "$ADDON" > notes.md
+          gh release create "addon-v$ADDON" --title "Emberlight addon $ADDON" --notes-file notes.md \
+            --target "$GITHUB_SHA" --latest=false \
+            "dist/Emberlight-addon-${ADDON}.zip" dist/Emberlight-addon.zip dist/SHA256SUMS-addon.txt
+      - name: Keep the plain addon link current
+        if: ${{ inputs.refresh_latest_link }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          case "$latest" in addon-v*) echo "Latest is an addon release already, nothing to do."; exit 0;; esac
+          gh release upload "$latest" dist/Emberlight-addon.zip --clobber
+          echo "Replaced Emberlight-addon.zip on $latest."

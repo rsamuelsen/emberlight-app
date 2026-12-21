@@ -15,7 +15,10 @@ startup:SetScript("OnEvent", function(self, _, loaded)
         E.Map.Start()
     end
     E.startupProblem = problem
-    E.UI.CreateLauncher()
+    -- The crest button is only a convenience: if it ever fails, the rest of the addon still starts
+    -- (the window opens with /emberlight, the addon menu or the key binding).
+    local launcherOk = pcall(E.UI.CreateLauncher)
+    if not launcherOk then DEFAULT_CHAT_FRAME:AddMessage("Emberlight: the minimap button could not be made. Type /emberlight to open the window.") end
     if db then E.UI.StartMapPins() end
     if db then C_Timer.NewTicker(30, E.UI.CheckReminders) end
 end)

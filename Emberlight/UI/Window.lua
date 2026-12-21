@@ -145,13 +145,21 @@ local function fillRow(row, entry, note)
     row.dot:SetShown(not entry.read and not entry.own and not entry.cancelled)
 end
 
--- The guild crest on the rim of the minimap. Drag it around the rim; the place is remembered.
+-- The guild crest button. By default it sits on the rim of the minimap (drag it round the rim);
+-- since 1.0.8 it can also be placed anywhere on the screen, made smaller or larger, and locked.
+-- It stays a named child of the Minimap with a normal icon, so button trays that collect the
+-- minimap's buttons (MinimapButtonButton, HidingBar, Minimap Button Bag...) can take it. When a
+-- tray has moved it out of the Minimap, the tray owns its place and Emberlight leaves it alone.
+local LAUNCHER_SIZE = 34
+function U.LauncherSettings() return S.db and S.db.settings.minimap end
 function U.CreateLauncher()
     local b = CreateFrame("Button", "EmberlightLauncher", Minimap)
-    b:SetSize(34, 34)
+    b:SetSize(LAUNCHER_SIZE, LAUNCHER_SIZE)
     b:SetFrameStrata("MEDIUM")
     b:SetFrameLevel(8)
-    b:SetNormalTexture(media .. "Crest64.tga")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexture(media .. "Crest64.tga")
     b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
     b:RegisterForDrag("LeftButton")
     U.launcher = b
@@ -164,14 +172,23 @@ function U.CreateLauncher()
     b.count:SetPoint("CENTER", b.seal, "CENTER", 0, 0)
     b.count:SetTextColor(1, 1, 1)
     local function follow()
-        local mx, my = Minimap:GetCenter()
+        local st = U.LauncherSettings()
+        if not st then return end
         local px, py = GetCursorPosition()
-        local scale = Minimap:GetEffectiveScale()
-        local angle = math.deg(math.atan2(py / scale - my, px / scale - mx))
-        if S.db then S.db.settings.minimap.angle = angle end
-        U.PlaceLauncher(angle)
+        if st.free then
+            local ups = UIParent:GetEffectiveScale()
+            st.x, st.y = px / ups, py / ups
+        else
+            local mx, my = Minimap:GetCenter()
+            local scale = Minimap:GetEffectiveScale()
+            st.angle = math.deg(math.atan2(py / scale - my, px / scale - mx))
+        end
+        U.PlaceLauncher()
     end
     b:SetScript("OnDragStart", function(self)
+        local st = U.LauncherSettings()
+        -- Locked, or taken into a button tray: no dragging.
+        if (st and st.lock) or self:GetParent() ~= Minimap then return end
         GameTooltip:Hide()
         if self.dragTimer then self.dragTimer:Cancel() end
         self.dragTimer = C_Timer.NewTicker(.05, follow)
@@ -179,9 +196,10 @@ function U.CreateLauncher()
     b:SetScript("OnDragStop", function(self) if self.dragTimer then self.dragTimer:Cancel(); self.dragTimer = nil end end)
     b:SetScript("OnClick", function() U.Toggle() end)
     b:SetScript("OnEnter", function(self)
+        local st = U.LauncherSettings()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Emberlight", .86, .68, .34)
-        GameTooltip:AddLine("Click to open. Drag to move.", 1, 1, 1)
+        GameTooltip:AddLine((st and st.lock) and "Click to open. The button is locked (Settings)." or "Click to open. Drag to move.", 1, 1, 1)
         local newest = E.Presence and E.Presence.Newest()
         if newest then GameTooltip:AddLine("Version " .. newest .. " is out. Please update.", 1, .35, .2) end
         GameTooltip:Show()
@@ -205,15 +223,83 @@ function U.UpdateLauncherBadge()
     b.seal:SetShown(n > 0); b.count:SetShown(n > 0)
     b.count:SetText(n > 9 and "9+" or tostring(n))
 end
+-- The button's size follows the chosen 60% to 200%; the seal and its number follow it.
+function U.SizeLauncher()
+    local b = U.launcher
+    if not b then return end
+    local st = U.LauncherSettings()
+    local size = st and st.size or 1
+    if b.sizeApplied == size then return end
+    b.sizeApplied = size
+    b:SetSize(LAUNCHER_SIZE * size, LAUNCHER_SIZE * size)
+    b.seal:SetSize(18 * size, 18 * size)
+    b.seal:ClearAllPoints(); b.seal:SetPoint("BOTTOMRIGHT", 4 * size, -4 * size)
+    b.count:SetFont(STANDARD_TEXT_FONT, math.max(8, math.floor(11 * size + .5)), "OUTLINE")
+end
+-- Where on the minimap's edge a given angle falls. A round minimap is a circle; a square one
+-- (ElvUI, SexyMap and others answer GetMinimapShape with "SQUARE") is its outline, corners included.
+local function rimPoint(angle)
+    local a = math.rad(angle)
+    local c, s = math.cos(a), math.sin(a)
+    local halfW, halfH = Minimap:GetWidth() / 2, Minimap:GetHeight() / 2
+    if GetMinimapShape and GetMinimapShape() == "SQUARE" then
+        local m = math.max(math.abs(c), math.abs(s))
+        return (halfW + 2) * c / m, (halfH + 2) * s / m
+    end
+    return (halfW + 6) * c, (halfW + 6) * s
+end
 function U.PlaceLauncher(angle)
     local b = U.launcher
     if not b then return end
-    local saved = S.db and S.db.settings.minimap
-    local a = math.rad(angle or saved and saved.angle or 225)
-    local radius = Minimap:GetWidth() / 2 + 6
-    b:ClearAllPoints()
-    b:SetPoint("CENTER", Minimap, "CENTER", radius * math.cos(a), radius * math.sin(a))
+    local saved = U.LauncherSettings()
+    U.SizeLauncher()
+    -- A button tray that took the button owns where it is; only show or hide it.
+    if b:GetParent() == Minimap then
+        b:ClearAllPoints()
+        if saved and saved.free and saved.x and saved.y then
+            -- Anywhere on the screen, kept on it whatever the resolution.
+            local ups, bes = UIParent:GetEffectiveScale(), b:GetEffectiveScale()
+            local half = b:GetWidth() * bes / ups / 2
+            local x = math.max(half, math.min(UIParent:GetWidth() - half, saved.x))
+            local y = math.max(half, math.min(UIParent:GetHeight() - half, saved.y))
+            b:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * ups / bes, y * ups / bes)
+        else
+            local dx, dy = rimPoint(angle or saved and saved.angle or 225)
+            b:SetPoint("CENTER", Minimap, "CENTER", dx, dy)
+        end
+    end
     b:SetShown(not (saved and saved.hide))
+end
+-- Free or on the rim. Switching keeps the button where it is on screen: free takes its current
+-- spot, the rim takes the angle it is at from the minimap's centre.
+function U.SetLauncherFree(free)
+    local b, st = U.launcher, U.LauncherSettings()
+    if not (b and st) then return end
+    local cx, cy = b:GetCenter()
+    if free and not st.free then
+        if cx and cy then
+            local ups, bes = UIParent:GetEffectiveScale(), b:GetEffectiveScale()
+            st.x, st.y = cx * bes / ups, cy * bes / ups
+        elseif not (st.x and st.y) then
+            st.x, st.y = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2   -- hidden: start mid-screen
+        end
+        st.free = true
+    elseif not free and st.free then
+        local mx, my = Minimap:GetCenter()
+        if cx and cy and mx and my then
+            local bes, scale = b:GetEffectiveScale(), Minimap:GetEffectiveScale()
+            st.angle = math.deg(math.atan2(cy * bes / scale - my, cx * bes / scale - mx))
+        end
+        st.free = false
+    end
+    U.PlaceLauncher()
+end
+-- Back to the rim at the first size and angle (the lock and shown/hidden stay as chosen).
+function U.ResetLauncher()
+    local st = U.LauncherSettings()
+    if not st then return end
+    st.free = false; st.x = nil; st.y = nil; st.angle = 225; st.size = 1
+    U.PlaceLauncher()
 end
 
 -- The window never grows past the screen, whatever size was chosen.
@@ -1316,16 +1402,33 @@ function U.CreateSettings()
         S.db.settings.textSize = U.textSizes[math.max(1, math.min(#U.textSizes, index + direction))][1]
         U.ApplyTextSize(); U.RefreshSettings()
     end, 32, true)
-    at(U.Text(page, "Minimap button", 14, C.muted), 38, -291)
-    U.minimapToggle = at(U.Button(page, "", 200, function()
+    -- The crest button (1.0.8): its size, whether it is shown, locked, and where it may go.
+    U.launcherStep = U.Stepper(page, "Button size", 38, -265, 186, function(direction)
+        local st = S.db.settings.minimap
+        st.size = math.max(6, math.min(20, math.floor(st.size * 10 + .5) + direction)) / 10
+        U.PlaceLauncher(); U.RefreshSettings()
+    end, 32, true)
+    at(U.Text(page, "Minimap button", 14, C.muted), 252, -265)
+    U.minimapToggle = at(U.Button(page, "", 96, function()
         S.db.settings.minimap.hide = not S.db.settings.minimap.hide
         U.PlaceLauncher(); U.RefreshSettings()
-    end), 252, -282)
+    end), 252, -285)
+    U.launcherLock = at(U.Button(page, "", 96, function()
+        S.db.settings.minimap.lock = not S.db.settings.minimap.lock; U.RefreshSettings()
+    end), 356, -285)
     U.resetWindow = at(U.Button(page, "Reset window", 150, function()
         S.db.settings.windowScale = 1; S.db.settings.position = nil
         U.frame:ClearAllPoints(); U.frame:SetPoint("CENTER"); U.ApplyScale(); U.RefreshSettings()
     end, "ink"), 38, -331)
     U.resetWindow:SetHeight(26)
+    U.launcherFree = at(U.Button(page, "", 130, function()
+        U.SetLauncherFree(not S.db.settings.minimap.free); U.RefreshSettings()
+    end, "ink"), 198, -331)
+    U.launcherFree:SetHeight(26)
+    U.launcherReset = at(U.Button(page, "Reset button", 110, function()
+        U.ResetLauncher(); U.RefreshSettings()
+    end, "ink"), 338, -331)
+    U.launcherReset:SetHeight(26)
     at(U.Text(page, "In game", 19, C.goldHi), 38, -376)
     U.Rule(page, 38, -400, 420)
     at(U.Text(page, "Chat reminder", 14, C.ivory), 38, -420)
@@ -1448,7 +1551,14 @@ function U.RefreshSettings()
             U.textStep.less:SetEnabled(i > 1); U.textStep.more:SetEnabled(i < #U.textSizes)
         end
     end
-    U.minimapToggle.label:SetText(S.db.settings.minimap.hide and "Hidden" or "Shown")
+    local mm = S.db.settings.minimap
+    U.minimapToggle.label:SetText(mm.hide and "Hidden" or "Shown")
+    U.launcherLock.label:SetText(mm.lock and "Locked" or "Unlocked")
+    U.SelectButton(U.launcherLock, mm.lock)
+    U.launcherFree.label:SetText(mm.free and "Place: Anywhere" or "Place: On rim")
+    U.launcherStep.value:SetText(math.floor(mm.size * 100 + .5) .. "%")
+    U.launcherStep.less:SetEnabled(mm.size > .6 + .001)
+    U.launcherStep.more:SetEnabled(mm.size < 2 - .001)
     U.reminderToggle.label:SetText(S.db.settings.reminders and "On" or "Off")
     U.mapToggle.label:SetText(S.db.settings.guildMap and "On" or "Off")
     U.SelectButton(U.minimapToggle, not S.db.settings.minimap.hide)

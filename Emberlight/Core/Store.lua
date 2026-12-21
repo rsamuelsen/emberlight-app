@@ -28,6 +28,15 @@ function S.Init(saved)
     st.minimap = type(st.minimap) == "table" and st.minimap or {}
     if type(st.minimap.angle) ~= "number" then st.minimap.angle = 225 end
     st.minimap.hide = st.minimap.hide == true
+    -- The crest button (1.0.8): round the minimap rim as it always was, or free anywhere on screen
+    -- (free, x, y: UIParent units from the bottom left), its size (60% to 200%) and a lock.
+    local mm = st.minimap
+    if type(mm.size) ~= "number" or mm.size < .6 or mm.size > 2 then mm.size = 1 end
+    mm.size = math.floor(mm.size * 10 + .5) / 10
+    mm.lock = mm.lock == true
+    mm.free = mm.free == true and type(mm.x) == "number" and type(mm.y) == "number"
+    if type(mm.x) ~= "number" or math.abs(mm.x) > 20000 then mm.x = nil; mm.free = false end
+    if type(mm.y) ~= "number" or math.abs(mm.y) > 20000 then mm.y = nil; mm.free = false end
     -- One line in chat before something the member joined; on unless they switch it off.
     st.reminders = st.reminders ~= false
     -- The guild map (0.9.0, Core/Map.lua): on unless the member switched it off (owner's decision,
@@ -57,7 +66,7 @@ function S.Init(saved)
     -- "Guild bank: 12" on item tooltips (1.0.1, Core/GuildBank.lua): on unless switched off.
     if type(st.bankTooltip) ~= "boolean" then st.bankTooltip = true end
     -- When guildmates were last in game, as the guild window shows it (0.8.15, Core/GuildSeen.lua),
-    -- read by the Companion for the officers' activity overview.
+    -- read by the Companion for the officers' activity overview, and the levels it shows (1.0.8).
     saved.localData.guildSeen = type(saved.localData.guildSeen) == "table" and saved.localData.guildSeen or {}
     saved.guildData = type(saved.guildData) == "table" and saved.guildData or {}
     S.db = saved

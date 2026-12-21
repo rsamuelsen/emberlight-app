@@ -326,13 +326,20 @@ pub fn export_bank_scans(globals: &BTreeMap<String, Value>) -> Vec<BankScan> {
 /// When a guildmate's character was last in game, as this member's addon read it from the guild
 /// window (`localData.guildSeen.characters`, Emberlight/Core/GuildSeen.lua, addon 0.8.15): the
 /// character's identity and a time to the hour. For the officers' activity overview; the server
-/// matches each name to a member's verified character and keeps only later times.
+/// matches each name to a member's verified character and keeps only later times. Since addon
+/// 1.0.8 also the character's level as the guild window showed it (`guildSeen.levels`), for the
+/// website's roster and character cards; an older server ignores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameSeen {
     pub character: String,
     pub seen_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i64>,
 }
+
+/// The highest character level the website accepts (server/src/activity.ts).
+pub const MAX_LEVEL: i64 = 80;
 
 /// The most characters sent in one sync (a guild far larger than this one still fits).
 pub const GAME_SEEN_MAX: usize = 1500;
@@ -340,20 +347,22 @@ pub const GAME_SEEN_MAX: usize = 1500;
 /// The guild window's "last online" times in one SavedVariables file. An entry that is not a plain
 /// identity with a time is left out; the server checks again.
 pub fn export_game_seen(globals: &BTreeMap<String, Value>) -> Vec<GameSeen> {
-    let list = globals
+    let seen = globals
         .get("EmberlightDB")
         .and_then(Value::as_table)
         .and_then(|db| field(db, "localData"))
         .and_then(Value::as_table)
         .and_then(|l| field(l, "guildSeen"))
-        .and_then(Value::as_table)
-        .and_then(|g| field(g, "characters"))
         .and_then(Value::as_table);
+    let list = seen.and_then(|g| field(g, "characters")).and_then(Value::as_table);
+    // Levels sit beside the times (addon 1.0.8); an older addon has none.
+    let levels = seen.and_then(|g| field(g, "levels")).and_then(Value::as_table);
     let mut out = Vec::new();
     for (key, value) in list.into_iter().flat_map(|t| t.iter()) {
         let Some(character) = identity_key(key) else { continue };
         let Some(seen_at) = value.as_int().filter(|n| *n > 0) else { continue };
-        out.push(GameSeen { character, seen_at });
+        let level = levels.and_then(|t| t.get(key)).and_then(Value::as_int).filter(|n| (1..=MAX_LEVEL).contains(n));
+        out.push(GameSeen { character, seen_at, level });
     }
     out
 }
@@ -1174,9 +1183,27 @@ mod tests {
             [1] = 1800000000,
         } } } }"#;
         let seen = export_game_seen(&crate::lua::parse(src).unwrap());
-        assert_eq!(seen, vec![GameSeen { character: "alice_example-testrealm".into(), seen_at: 1800000000 }]);
+        assert_eq!(seen, vec![GameSeen { character: "alice_example-testrealm".into(), seen_at: 1800000000, level: None }]);
         assert_eq!(serde_json::to_value(&seen[0]).unwrap(), serde_json::json!({ "character": "alice_example-testrealm", "seenAt": 1800000000 }));
         assert!(export_game_seen(&crate::lua::parse(b"EmberlightDB = { localData = {} }").unwrap()).is_empty());
+    }
+
+    #[test]
+    fn guild_window_levels_ride_with_the_times() {
+        // Addon 1.0.8: levels beside the times. A level outside 1 to 80, or one without a time, is left out.
+        let src = br#"EmberlightDB = { schemaVersion = 3, localData = { guildSeen = { at = 1800003600, characters = {
+            ["alice_example-testrealm"] = 1800000000,
+            ["bob_example-testrealm"] = 1800000000,
+            ["cara_example-testrealm"] = 1800000000,
+        }, levels = {
+            ["alice_example-testrealm"] = 42,
+            ["bob_example-testrealm"] = 0,
+            ["dan_example-testrealm"] = 60,
+        } } } }"#;
+        let mut seen = export_game_seen(&crate::lua::parse(src).unwrap());
+        seen.sort_by(|a, b| a.character.cmp(&b.character));
+        assert_eq!(seen.iter().map(|s| s.level).collect::<Vec<_>>(), vec![Some(42), None, None]);
+        assert_eq!(serde_json::to_value(&seen[0]).unwrap(), serde_json::json!({ "character": "alice_example-testrealm", "seenAt": 1800000000, "level": 42 }));
     }
 
     #[test]

@@ -5,7 +5,11 @@ local _, E = ...
 -- addon notes that, to the hour, in EmberlightDB.localData.guildSeen. The member's Emberlight
 -- Companion uploads it after the game closes, and the website counts it as a sign of life.
 --
--- Only character names and times. Notes, zones, levels and anything else in the guild list are
+-- Since 1.0.8 the level each character has in the guild window is noted too (the owner's request,
+-- 21 December 2026), so the website can show who is level appropriate for questing and dungeons;
+-- kept apart in guildSeen.levels, so an older Companion still reads the times as before.
+--
+-- Only character names, times and levels. Notes, zones and anything else in the guild list are
 -- never read, and nothing is sent to other players. The guild window is read at most every few
 -- minutes, and only what the game already shows the player.
 local G = {}
@@ -25,6 +29,7 @@ local function db()
     d.guildSeen = type(d.guildSeen) == "table" and d.guildSeen or {}
     local s = d.guildSeen
     s.characters = type(s.characters) == "table" and s.characters or {}
+    s.levels = type(s.levels) == "table" and s.levels or {}
     return s
 end
 
@@ -33,15 +38,21 @@ local function hoursAway(year, month, day, hour)
     return (tonumber(year) or 0) * 8760 + (tonumber(month) or 0) * 730 + (tonumber(day) or 0) * 24 + (tonumber(hour) or 0)
 end
 
--- Everyone the guild list shows now: identity -> last time in game, to the hour. Nil outside a guild.
+-- The highest character level any WoW version has; anything outside 1 to this is not a level.
+G.maxLevel = 80
+
+-- Everyone the guild list shows now: identity -> last time in game, to the hour, and identity ->
+-- level as the list shows it. Nil outside a guild.
 function G.Read(now)
     if not IsInGuild or not IsInGuild() or not GetNumGuildMembers or not GetGuildRosterInfo then return nil end
     now = now or E.Client.Now()
-    local seen = {}
+    local seen, levels = {}, {}
     for i = 1, math.min(tonumber((GetNumGuildMembers())) or 0, 2000) do
-        local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+        local name, _, _, level, _, _, _, _, online = GetGuildRosterInfo(i)
         local key = type(name) == "string" and E.Client.Canonical(name)
         if key then
+            level = tonumber(level)
+            if level and level >= 1 and level <= G.maxLevel and level == math.floor(level) then levels[key] = level end
             if online then
                 seen[key] = toHour(now)
             elseif GetGuildRosterLastOnline then
@@ -51,18 +62,22 @@ function G.Read(now)
             end
         end
     end
-    return seen
+    return seen, levels
 end
 
--- Keeps the newest time for each character. One the list no longer shows (offline members hidden
--- in the guild window, or someone who left) keeps its last time until it is old.
-function G.Save(seen, now)
+-- Keeps the newest time for each character, and the level the list shows now. One the list no
+-- longer shows (offline members hidden in the guild window, or someone who left) keeps its last
+-- time and level until it is old.
+function G.Save(seen, now, levels)
     local s = db()
     if not s or not seen then return end
     now = now or E.Client.Now()
     local all = s.characters
     for key, at in pairs(seen) do
         if type(at) == "number" and at <= now and (type(all[key]) ~= "number" or all[key] < at) then all[key] = at end
+    end
+    for key, level in pairs(levels or {}) do
+        if type(level) == "number" then s.levels[key] = level end
     end
     local count = 0
     for key, at in pairs(all) do
@@ -74,6 +89,10 @@ function G.Save(seen, now)
         for key, at in pairs(all) do if not when or at < when then oldest, when = key, at end end
         all[oldest] = nil
         count = count - 1
+    end
+    -- A level is kept only for a character that still has a time.
+    for key in pairs(s.levels) do
+        if all[key] == nil then s.levels[key] = nil end
     end
     s.at = now
 end
@@ -88,6 +107,9 @@ function G.Start()
         local now = E.Client.Now()
         if now - last < G.every then return end
         last = now
-        pcall(function() G.Save(G.Read(now), now) end)
+        pcall(function()
+            local seen, levels = G.Read(now)
+            G.Save(seen, now, levels)
+        end)
     end)
 end

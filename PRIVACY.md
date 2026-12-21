@@ -116,9 +116,10 @@ guild's Discord bot, when they last wrote a message anywhere in the Discord serv
 text), on how many of the last 30 days they wrote one, and when they were last online there.
 Since addon 0.8.15 they can also see when each member's characters were last in game: the addon
 notes, to the hour, what the game's own guild window already shows every guild member (who is
-online, and how long others have been offline), and the app sends it to the website. Only
-character names and times; notes, zones and levels are never read. Using the app or the sync tool
-itself never counts as activity.
+online, and how long others have been offline), and the app sends it to the website. Since addon
+1.0.8 it also notes each character's level from that same list, which members see on the guild's
+roster and character cards. Only character names, times and levels; notes and zones are never
+read. Using the app or the sync tool itself never counts as activity.
 
 ## Things you can switch off
 

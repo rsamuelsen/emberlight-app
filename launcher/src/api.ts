@@ -163,6 +163,8 @@ export const DEFAULT_SERVER = "https://emberlightrp.com";
 export const WEBSITE = DEFAULT_SERVER;
 /** The member portal, where events, characters and everything else are read and answered. */
 export const PORTAL = `${WEBSITE}/portal`;
+/** Steps for "Windows blocked the update" (Smart App Control), in the public install guide. */
+export const BLOCKED_UPDATE_HELP = "https://github.com/rsamuelsen/emberlight-app/blob/main/INSTALL-WINDOWS.md#if-windows-blocks-the-installer-or-an-update";
 /** My characters on the portal. With a name the Companion found in the game's files, the portal fills it in. */
 /** One event on the member portal, as the website links it. */
 export const eventUrl = (event: { scope: string; id: string }) => `${PORTAL}/events?event=${encodeURIComponent(event.scope)}/${encodeURIComponent(event.id)}`;

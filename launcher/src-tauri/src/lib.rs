@@ -521,6 +521,16 @@ async fn launcher_update(app: AppHandle) -> Result<Option<LauncherUpdate>, Strin
     Ok(info)
 }
 
+/// Windows error 4551 means an application-control policy (Smart App Control, or a company's
+/// AppLocker/WDAC rule) refused to run the downloaded installer, which is not signed with a paid
+/// certificate. Say so in plain words; the page recognises "Smart App Control" and adds the steps.
+fn update_error_message(detail: &str) -> String {
+    if detail.contains("4551") || detail.contains("Application Control policy") {
+        return format!("Windows blocked the update (Smart App Control). It stops programs it does not know, and the Emberlight installer is not signed with a paid certificate. ({detail})");
+    }
+    format!("The update could not be installed ({detail}).")
+}
+
 /// Download and install the update found by `launcher_update`, then restart into it.
 #[tauri::command]
 async fn install_launcher_update(app: AppHandle) -> Result<(), String> {
@@ -543,7 +553,7 @@ async fn install_launcher_update(app: AppHandle) -> Result<(), String> {
             }
         }, move || { let _ = install_app.emit("launcher-update-progress", serde_json::json!({"stage":"installing"})); })
         .await
-        .map_err(|e| format!("The update could not be installed ({e})."));
+        .map_err(|e| update_error_message(&e.to_string()));
     if let Err(error) = outcome {
         *state.launcher_update.lock().expect("update lock") = Some(update);
         let _ = app.emit("launcher-update-progress", serde_json::json!({"stage":"failed"}));

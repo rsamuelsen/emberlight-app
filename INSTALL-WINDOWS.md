@@ -20,6 +20,24 @@ wrong. To continue:
 
 The installer then puts Emberlight Companion on your computer and opens it.
 
+### If Windows blocks the installer or an update
+
+On some PCs (often a freshly installed Windows 11) a feature called **Smart App Control** is on.
+It refuses every program it does not already know, and Emberlight is not signed with a paid
+Microsoft certificate. You may see "An Application Control policy has blocked this file" (error
+4551), or an update that just closes the Companion and does nothing.
+
+Smart App Control has no "Run anyway" button. To install or update, turn it off:
+
+1. Open **Windows Security** from the Start menu.
+2. Choose **App & browser control**, then **Smart App Control settings**.
+3. Choose **Off**.
+4. Run the installer again, or press **Update** in the Companion.
+
+This does not touch Microsoft Defender's virus protection. On recent Windows 11 updates you can
+switch Smart App Control back on afterwards in the same place; if **On** is not offered, Windows
+needs a reset to turn it on again. You do not have to update: the version you have keeps working.
+
 ## 3. The four first steps
 
 The Companion opens with four short steps. You can skip any of them and finish later.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, charactersUrl, eventUrl, inTauri, openInBrowser, PORTAL, type LauncherUpdate, type Overview, type UpdateProgress } from "./api";
+import { api, BLOCKED_UPDATE_HELP, charactersUrl, eventUrl, inTauri, openInBrowser, PORTAL, type LauncherUpdate, type Overview, type UpdateProgress } from "./api";
 import { checkNotifications, clearReminderSession } from "./notifications";
 import { Settings } from "./Settings";
 import { Setup, setupDone, setupState } from "./Setup";
@@ -416,7 +416,20 @@ export function App() {
           {signedIn && !!lastSync?.rejected.length && !busy && <details className="details"><summary>Updates needing attention</summary>{lastSync.rejected.map((reason, index) => <p key={index} tabIndex={0}>{reason}</p>)}</details>}
           {extraNote && <p className="note" role="status">{extraNote}</p>}
           {addonNote && !busy && <p className="note" role="status">{addonNote}</p>}
-          {problem && <details className="details is-problem" open><summary>That did not work</summary><p role="alert" tabIndex={0}>{problem}</p></details>}
+          {problem && <details className="details is-problem" open><summary>That did not work</summary><p role="alert" tabIndex={0}>{problem}</p>
+            {problem.includes("Smart App Control") && (
+              <div className="help-steps">
+                <p>To update, turn Smart App Control off, press Update again, and (if you like) turn it back on afterwards:</p>
+                <ol>
+                  <li>Open <b>Windows Security</b> from the Start menu.</li>
+                  <li>Choose <b>App &amp; browser control</b>, then <b>Smart App Control settings</b>.</li>
+                  <li>Choose <b>Off</b>.</li>
+                </ol>
+                <p>Your game and your other programs are not affected. If you would rather not change it, keep using this version: it keeps working.</p>
+                <button className="link" onClick={() => openInBrowser(BLOCKED_UPDATE_HELP)}>Read the full steps <External /></button>
+              </div>
+            )}
+          </details>}
         </section>
 
         <section className="block" aria-label="Versions">

@@ -137,3 +137,7 @@ input[type="checkbox"]:checked::after { content: "✓"; color: var(--gold); font
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.help-steps { margin: 8px 0 0; font: 12.5px/1.45 var(--book); color: var(--soft); user-select: text; }
+.help-steps p { margin: 6px 0; }
+.help-steps ol { margin: 6px 0 6px 18px; padding: 0; }
